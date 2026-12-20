@@ -20,6 +20,8 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
@@ -70,8 +72,8 @@ import java.util.GregorianCalendar
 /** Posição do carimbo: fração (0..1) do canto superior esquerdo em relação à página exibida. */
 data class StampSpec(val pageIndex: Int, val x: Float, val y: Float) {
     companion object {
-        const val WIDTH_PT = 260f
-        const val HEIGHT_PT = 72f
+        const val WIDTH_PT = 300f
+        const val HEIGHT_PT = 84f
     }
 }
 
@@ -324,30 +326,40 @@ object PadesSigner {
             widget.appearance = PDAppearanceDictionary().apply { setNormalAppearance(ap) }
 
             PDPageContentStream(tpl, ap).use { cs ->
-                cs.setLineWidth(0.8f)
-                cs.setStrokingColor(BLUE[0], BLUE[1], BLUE[2])
-                cs.addRect(0.4f, 0.4f, w - 0.8f, h - 0.8f)
+                cs.setLineWidth(1f)
+                cs.setStrokingColor(0f, 0f, 0f)
+                cs.addRect(0.5f, 0.5f, w - 1f, h - 1f)
                 cs.stroke()
+
+                // Distintivo da ABM em preto e branco à esquerda (imagem original, só convertida para cinza).
+                val badgeH = h - 10f
+                val badgeW = badgeH * BADGE_W / BADGE_H
+                var textLeft = 6f
+                if (w > 200f) {
+                    cs.drawImage(badge(tpl), 5f, (h - badgeH) / 2f, badgeW, badgeH)
+                    textLeft = 5f + badgeW + 8f
+                }
+                // QR code do validador do ITI à direita.
+                val qrSize = minOf(h - 22f, 62f)
+                var textRight = w - 5f
+                if (w - textLeft > 150f + qrSize) {
+                    cs.setNonStrokingColor(0f, 0f, 0f)
+                    drawQr(cs, ITI_VALIDATOR_URL, w - 6f - qrSize, (h - qrSize) / 2f, qrSize)
+                    textRight = w - 6f - qrSize - 6f
+                }
+
                 cs.setNonStrokingColor(0f, 0f, 0f)
-
-                // QR code pequeno à esquerda, apontando para o validador do ITI.
-                val qrSize = minOf(h - 8f, 64f)
-                val textLeft = if (w - qrSize > 120f) {
-                    drawQr(cs, ITI_VALIDATOR_URL, 4f, (h - qrSize) / 2f, qrSize)
-                    qrSize + 9f
-                } else 5f
-
-                val maxText = w - textLeft - 4f
-                var y = h - 12f
+                val maxText = textRight - textLeft
+                var y = h - 18f
                 lines.forEachIndexed { i, line ->
                     val font = if (i == 1) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
-                    val base = if (i == lines.lastIndex) 7.5f else 8.5f
+                    val base = when (i) { 1 -> 9.5f; lines.lastIndex -> 7f; else -> 8f }
                     cs.beginText()
                     cs.setFont(font, fit(font, base, maxText, line))
                     cs.newLineAtOffset(textLeft, y)
                     cs.showText(line)
                     cs.endText()
-                    y -= 12.5f
+                    y -= if (i == 1) 12.5f else 11.5f
                 }
             }
             val out = ByteArrayOutputStream()
@@ -355,6 +367,16 @@ object PadesSigner {
             return out.toByteArray()
         }
     }
+
+    /** Distintivo da ABM em tons de cinza: pixels de 8 bits (240x290) comprimidos com deflate, em resources/selo. */
+    private const val BADGE_W = 240f
+    private const val BADGE_H = 290f
+    private val badgeData: ByteArray by lazy {
+        (PadesSigner::class.java.getResourceAsStream("/selo/abm_pb.gray.z") ?: error("Distintivo não encontrado")).use { it.readBytes() }
+    }
+
+    private fun badge(doc: PDDocument): PDImageXObject =
+        PDImageXObject(doc, ByteArrayInputStream(badgeData), COSName.FLATE_DECODE, BADGE_W.toInt(), BADGE_H.toInt(), 8, PDDeviceGray.INSTANCE)
 
     /** Desenha o QR code como retângulos vetoriais (nítido em qualquer zoom ou impressão). */
     private fun drawQr(cs: PDPageContentStream, text: String, x: Float, y: Float, size: Float) {
