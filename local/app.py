@@ -191,7 +191,7 @@ async function preview(){const f=new FormData();f.append('pdf',arquivos[0]);f.ap
   $('img').onload=selo;$('img').src=URL.createObjectURL(await r.blob())}
 $('pg').onchange=preview;
 function selo(){const i=$('img'),s=$('selo');s.style.left=pos.x*i.width+'px';s.style.top=pos.y*i.height+'px';
-  s.style.width=Math.min(260/595*i.width,i.width)+'px';s.style.height=72/842*i.height+'px';s.style.display=$('vis').checked?'block':'none'}
+  s.style.width=Math.min(300/595*i.width,i.width)+'px';s.style.height=84/842*i.height+'px';s.style.display=$('vis').checked?'block':'none'}
 $('vis').onchange=selo;
 $('img').onclick=e=>{const r=$('img').getBoundingClientRect();pos={x:Math.min((e.clientX-r.left)/r.width,.99),y:Math.min((e.clientY-r.top)/r.height,.99)};
   try{localStorage.pos=JSON.stringify(pos)}catch(e){}selo()};

@@ -14,8 +14,10 @@ Extras: aviso de vencimento do certificado, assinatura em lote, *Verificar assin
 ## Carimbo e página de assinatura (Android, Windows e Python local)
 Cada assinatura tem dois elementos visíveis, ambos dentro da revisão assinada:
 
-**Carimbo perto do nome** (é o campo de assinatura: no Adobe, clicar nele abre o painel de assinaturas): QR code pequeno do
-ITI, "Assinado digitalmente por", nome, CPF/CNPJ, data e "Detalhes na página de assinatura (p. N)".
+**Carimbo perto do nome** (é o campo de assinatura: no Adobe, clicar nele abre o painel de assinaturas): distintivo da ABM em
+preto e branco à esquerda, "Assinado digitalmente por", nome, CPF/CNPJ, data, "Detalhes na página de assinatura (p. N)" e o
+QR code do ITI à direita. O distintivo é a imagem original só convertida para tons de cinza (`local/selo/abm_pb.png`; nos apps
+Kotlin, os mesmos pixels em `resources/selo/abm_pb.gray.z`).
 
 **Página de assinatura** acrescentada ao final (A4):
 - nome do arquivo, número de páginas e SHA-256 do documento recebido para assinatura;

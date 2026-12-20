@@ -24,15 +24,15 @@ from pyhanko.sign.ades.cades_asn1 import (
     SigPolicyQualifierInfo, SigPolicyQualifierInfos, SignaturePolicyId, SignaturePolicyIdentifier,
 )
 from pyhanko.sign.fields import SigFieldSpec
-from pyhanko.pdf_utils.text import TextBoxStyle
-from pyhanko.stamp import QRStampStyle
+from pyhanko.stamp import StaticStampStyle
 
 # Política AD-RB v1.3 da LPA do ITI (mesmos valores do app Android).
 POLITICA_OID = "2.16.76.1.7.1.11.1.3"
 POLITICA_URI = "http://politicas.icpbrasil.gov.br/PA_PAdES_AD_RB_v1_3.der"
 POLITICA_SHA256 = bytes.fromhex("23da544aef71f7a75dc85fa6e17a83875741e4baef41ec178258a5c86ace54dd")
 
-LARGURA, ALTURA = 260, 72  # pontos (carimbo)
+LARGURA, ALTURA = 300, 84  # pontos (carimbo)
+DISTINTIVO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "selo", "abm_pb.png")  # ABM em tons de cinza
 VALIDADOR_ITI = "https://validar.iti.gov.br"
 
 
@@ -102,6 +102,7 @@ def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: 
         cades_signed_attr_spec=_politica(), reason="Assinatura digital ICP-Brasil",
     )
     ps = signers.PdfSigner(meta, signer=signer)
+    aparencia = None
     if visivel:
         x0, y0, x1, y1 = _mediabox(pdf, pagina)
         pw, ph = x1 - x0, y1 - y0
@@ -111,15 +112,20 @@ def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: 
         data = agora.strftime("%d/%m/%Y %H:%M:%S %z")
         linhas = ["Assinado digitalmente por:", t.nome, f"{t.rotulo}: {t.documento}" if t.documento else "",
                   f"Data: {data}", f"Detalhes na página de assinatura (p. {n_paginas + 1})"]
-        texto = "\n".join(l.replace("%", "%%") for l in linhas if l)
+        fd, aparencia = tempfile.mkstemp(suffix=".pdf")  # o pyHanko lê o arquivo só na hora de assinar
+        with os.fdopen(fd, "wb") as f:
+            f.write(_carimbo([l for l in linhas if l], w_, h_))
+        estilo = StaticStampStyle.from_pdf_file(aparencia, border_width=0)
         ps = signers.PdfSigner(
-            meta, signer=signer,
-            stamp_style=QRStampStyle(stamp_text=texto, border_width=1, innsep=4,
-                                     text_box_style=TextBoxStyle(font_size=8)),
+            meta, signer=signer, stamp_style=estilo,
             new_field_spec=SigFieldSpec(nome_campo, on_page=pagina, box=(esq, topo - h_, esq + w_, topo)),
         )
     out = io.BytesIO()
-    ps.sign_pdf(w, output=out, appearance_text_params={"url": VALIDADOR_ITI})
+    try:
+        ps.sign_pdf(w, output=out)
+    finally:
+        if aparencia:
+            os.remove(aparencia)
     return out.getvalue()
 
 
@@ -208,6 +214,34 @@ def _qr(p, x, y, tamanho, texto=VALIDADOR_ITI):
                 sh.draw_rect(fitz.Rect(x + j * c, y + i * c, x + (j + 1) * c, y + (i + 1) * c))
     sh.finish(color=None, fill=(0, 0, 0), width=0)
     sh.commit()
+
+
+def _carimbo(linhas, w, h) -> bytes:
+    """Aparência do carimbo (igual aos apps Android e Windows): distintivo da ABM em preto e branco,
+    dados do signatário e QR code do validador do ITI, com moldura preta."""
+    d = fitz.open()
+    p = d.new_page(width=w, height=h)
+    p.draw_rect(fitz.Rect(0.5, 0.5, w - 0.5, h - 0.5), color=(0, 0, 0), width=1)
+    esq = 6
+    if w > 200 and os.path.exists(DISTINTIVO):
+        alt = h - 10
+        larg = alt * 240 / 290
+        p.insert_image(fitz.Rect(5, 5, 5 + larg, 5 + alt), filename=DISTINTIVO, keep_proportion=True)
+        esq = 5 + larg + 8
+    qr = min(h - 22, 62)
+    dir_ = w - 5
+    if w - esq > 150 + qr:
+        _qr(p, w - 6 - qr, (h - qr) / 2, qr)
+        dir_ = w - 6 - qr - 6
+    y = 18
+    for i, l in enumerate(linhas):
+        fonte = "hebo" if i == 1 else "helv"
+        base = 9.5 if i == 1 else 7 if i == len(linhas) - 1 else 8
+        _texto(p, esq, y, l, _ajustar(l, fonte, base, dir_ - esq), fonte)
+        y += 12.5 if i == 1 else 11.5
+    dados = d.tobytes()
+    d.close()
+    return dados
 
 
 def _pagina_assinatura(t: Titular, nome: str, paginas: int, sha256: str, agora: datetime, pagina_carimbo) -> bytes:
