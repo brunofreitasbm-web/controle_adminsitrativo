@@ -10,6 +10,8 @@ dependencies {
     implementation("org.apache.pdfbox:pdfbox:2.0.31")
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+    // QR code do carimbo e da página de assinatura (só o gerador da matriz; o desenho é vetorial)
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
 }

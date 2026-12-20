@@ -50,7 +50,7 @@ import javax.swing.filechooser.FileNameExtensionFilter
 
 private val prefs: Preferences = Preferences.userRoot().node("br/app/assinador/desktop")
 
-/** Painel com a página renderizada e o selo arrastável. Posição em fração (0..1) do canto superior esquerdo. */
+/** Painel com a página renderizada e o carimbo arrastável. Posição em fração (0..1) do canto superior esquerdo. */
 private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel() {
     var image: BufferedImage? = null
     var pageWidthPt = 595f
@@ -122,7 +122,7 @@ private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel
             g2.color = Color(0x1F, 0x4F, 0x78, 50); g2.fillRect(r.x, r.y, r.width, r.height)
             g2.color = Color(0x1F, 0x4F, 0x78); g2.drawRect(r.x, r.y, r.width, r.height)
             g2.font = g2.font.deriveFont(Font.PLAIN, 10f)
-            g2.drawString("Selo (arraste)", r.x + 4, r.y + 13)
+            g2.drawString("Carimbo (arraste)", r.x + 4, r.y + 13)
         }
     }
 }
@@ -141,7 +141,7 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
         }
     }
     private val preview = PreviewPanel { x, y -> prefs.putFloat("x", x); prefs.putFloat("y", y) }
-    private val visibleBox = JCheckBox("Selo visível", prefs.getBoolean("visible", true))
+    private val visibleBox = JCheckBox("Carimbo visível", prefs.getBoolean("visible", true))
     private val lastRadio = JRadioButton("Última página", prefs.getBoolean("last", true))
     private val firstRadio = JRadioButton("Primeira página")
     private val numRadio = JRadioButton("Página nº")
@@ -188,7 +188,7 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
             override fun contentsChanged(e: javax.swing.event.ListDataEvent?) = autoSelect()
         })
 
-        // --- opções do selo
+        // --- opções do carimbo
         ButtonGroup().apply { add(lastRadio); add(firstRadio); add(numRadio) }
         if (!lastRadio.isSelected) firstRadio.isSelected = true
         val opts = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2)).apply { add(visibleBox); add(lastRadio); add(firstRadio); add(numRadio); add(pageSpin); add(JLabel("  Política:")); add(policyBox) }
