@@ -108,7 +108,7 @@ def assinar_pdfs():
             with fitz.open(stream=dados, filetype="pdf") as d:
                 pg = min(pagina, len(d) - 1)
             destino = SAIDA / f"{base}_assinado.pdf"
-            destino.write_bytes(assinar.assinar(s, dados, pg, x, y, visivel))
+            destino.write_bytes(assinar.assinar(s, dados, pg, x, y, visivel, nome_arquivo=f.filename or "documento.pdf"))
             resultados.append({"arquivo": destino.name, "ok": True})
         except Exception as e:  # noqa: BLE001
             resultados.append({"arquivo": f.filename, "ok": False, "erro": str(e)})
@@ -156,8 +156,8 @@ input[type=password],input[type=number]{padding:8px;border:1px solid var(--bd);b
   <div id="prev" hidden>
     <div class="row" style="margin-top:10px">
       <label>Página <input id="pg" type="number" min="1" value="1" style="width:70px"></label>
-      <label><input id="vis" type="checkbox" checked> Selo visível</label>
-      <span class="mut">Clique na página para posicionar o selo (vale para todos os PDFs).</span>
+      <label><input id="vis" type="checkbox" checked> Carimbo visível</label>
+      <span class="mut">Clique na página para posicionar o carimbo perto do seu nome (vale para todos os PDFs). Ao final de cada PDF é acrescentada a página de assinatura com o QR code do ITI.</span>
     </div>
     <div id="wrap"><img id="img"><div id="selo"></div></div>
   </div>
@@ -191,7 +191,7 @@ async function preview(){const f=new FormData();f.append('pdf',arquivos[0]);f.ap
   $('img').onload=selo;$('img').src=URL.createObjectURL(await r.blob())}
 $('pg').onchange=preview;
 function selo(){const i=$('img'),s=$('selo');s.style.left=pos.x*i.width+'px';s.style.top=pos.y*i.height+'px';
-  s.style.width=Math.min(230/595*i.width,i.width)+'px';s.style.height=60/842*i.height+'px';s.style.display=$('vis').checked?'block':'none'}
+  s.style.width=Math.min(260/595*i.width,i.width)+'px';s.style.height=72/842*i.height+'px';s.style.display=$('vis').checked?'block':'none'}
 $('vis').onchange=selo;
 $('img').onclick=e=>{const r=$('img').getBoundingClientRect();pos={x:Math.min((e.clientX-r.left)/r.width,.99),y:Math.min((e.clientY-r.top)/r.height,.99)};
   try{localStorage.pos=JSON.stringify(pos)}catch(e){}selo()};
