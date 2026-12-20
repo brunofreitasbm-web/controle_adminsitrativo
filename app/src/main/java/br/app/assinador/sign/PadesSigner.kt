@@ -20,6 +20,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
@@ -66,6 +67,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.GregorianCalendar
 
+/** Posição do carimbo: fração (0..1) do canto superior esquerdo em relação à página exibida. */
+data class StampSpec(val pageIndex: Int, val x: Float, val y: Float) {
+    companion object {
+        const val WIDTH_PT = 260f
+        const val HEIGHT_PT = 72f
+    }
+}
+
 /** Validador oficial do ITI: quem recebe envia o PDF lá para conferir a assinatura ICP-Brasil. */
 const val ITI_VALIDATOR_URL = "https://validar.iti.gov.br"
 
@@ -81,19 +90,26 @@ object PadesSigner {
     private const val BOX_HEIGHT = 130f
 
     /**
-     * Acrescenta ao fim do documento uma página de assinatura (dados do documento, do signatário,
-     * QR code do validador do ITI e instruções) e assina. A página entra na revisão assinada,
-     * então qualquer alteração nela invalida a assinatura. O original nunca é alterado.
+     * Assina com dois elementos visíveis, ambos dentro da revisão assinada:
+     * - o carimbo (campo de assinatura) na página e posição escolhidas, perto do nome do signatário;
+     * - uma página de assinatura acrescentada ao fim (dados do documento e do signatário, QR code do
+     *   validador do ITI e instruções). Qualquer alteração depois invalida a assinatura. O original nunca é alterado.
      */
-    fun sign(signer: SignerKey, input: File, output: File, documentName: String = input.name, now: ZonedDateTime = ZonedDateTime.now()) {
+    fun sign(
+        signer: SignerKey, input: File, output: File, stamp: StampSpec,
+        documentName: String = input.name, now: ZonedDateTime = ZonedDateTime.now(),
+    ) {
         val originalHash = MessageDigest.getInstance("SHA-256").digest(input.readBytes()).joinToString("") { "%02x".format(it) }
         PDDocument.load(input).use { doc ->
             val info = CertificateStore.infoOf(signer.certificate)
             val originalPages = doc.numberOfPages
+            // pageIndex negativo = última página do documento original
+            val stampPage = (if (stamp.pageIndex < 0) originalPages - 1 else stamp.pageIndex).coerceIn(0, originalPages - 1)
+            val lines = signerLines(signer, info, now)
 
             val page = PDPage(A4)
             doc.addPage(page)
-            drawSignaturePage(doc, page, documentName, originalPages, originalHash, now)
+            drawSignaturePage(doc, page, documentName, originalPages, originalHash, lines, stampPage + 1)
             // Atualização incremental: só objetos marcados são gravados (preserva assinaturas anteriores).
             markNew(page.cosObject)
             doc.pages.cosObject.setNeedToBeUpdated(true)
@@ -108,8 +124,9 @@ object PadesSigner {
             }
 
             val options = SignatureOptions().apply { preferredSignatureSize = 24000 }
-            options.setVisualSignature(ByteArrayInputStream(visualTemplate(signerLines(signer, info, now))))
-            options.page = doc.numberOfPages - 1
+            val target = doc.getPage(stampPage)
+            options.setVisualSignature(ByteArrayInputStream(stampTemplate(target, stamp, stampLines(info, now, originalPages + 1))))
+            options.page = stampPage
 
             doc.addSignature(signature, options)
             FileOutputStream(output).use { out ->
@@ -151,8 +168,20 @@ object PadesSigner {
         )
     }
 
-    /** Conteúdo fixo da página: título, dados do documento, QR code, instruções e base legal. */
-    private fun drawSignaturePage(doc: PDDocument, page: PDPage, name: String, pages: Int, hash: String, now: ZonedDateTime) {
+    /** Linhas do carimbo perto do nome (o mesmo formato do selo antigo, mais a referência à página de assinatura). */
+    internal fun stampLines(info: CertInfo, now: ZonedDateTime, signaturePage: Int): List<String> {
+        val date = now.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss xxx"))
+        return listOfNotNull(
+            "Assinado digitalmente por:",
+            latin1(info.name),
+            if (info.document.isNotEmpty()) "${info.documentLabel}: ${info.formattedDocument}" else null,
+            "Data: $date",
+            "Detalhes na página de assinatura (p. $signaturePage)",
+        )
+    }
+
+    /** Conteúdo fixo da página: título, dados do documento, quadro do signatário, QR code, instruções e base legal. */
+    private fun drawSignaturePage(doc: PDDocument, page: PDPage, name: String, pages: Int, hash: String, signer: List<String>, stampPage: Int) {
         val width = A4.width - 2 * MARGIN
         PDPageContentStream(doc, page).use { cs ->
             var y = A4.height - 70f
@@ -170,7 +199,10 @@ object PadesSigner {
             text(cs, PDType1Font.COURIER, 8.6f, MARGIN, y, hash)
 
             text(cs, PDType1Font.HELVETICA_BOLD, 11f, MARGIN, BOX_TOP + 14f, "Assinatura", BLUE)
-            // O quadro do signatário (BOX_TOP..BOX_TOP-BOX_HEIGHT) é o campo de assinatura, desenhado em visualTemplate.
+            cs.saveGraphicsState()
+            cs.transform(Matrix.getTranslateInstance(MARGIN, BOX_TOP - BOX_HEIGHT))
+            drawSignerBox(cs, width, BOX_HEIGHT, signer)
+            cs.restoreGraphicsState()
 
             var vy = BOX_TOP - BOX_HEIGHT - 34f
             text(cs, PDType1Font.HELVETICA_BOLD, 11f, MARGIN, vy, "Como verificar a autenticidade", BLUE)
@@ -187,7 +219,7 @@ object PadesSigner {
                 "1. Leia o QR code ao lado ou acesse validar.iti.gov.br (Verificador oficial do ITI, gratuito).",
                 "2. Envie este arquivo PDF. Use o arquivo digital original: uma cópia impressa, digitalizada ou \"printada\" não contém a assinatura.",
                 "3. O verificador confere se o certificado pertence à ICP-Brasil, se estava válido na data, se o documento não foi alterado depois de assinado e se a política de assinatura foi seguida.",
-                "No computador, o Adobe Acrobat Reader também mostra o painel de assinaturas ao clicar no quadro acima.",
+                "No computador, o Adobe Acrobat Reader também mostra o painel de assinaturas ao clicar no carimbo de assinatura da página $stampPage.",
             )
             steps.forEach { vy = paragraph(cs, PDType1Font.HELVETICA, 9.5f, tx, vy, tw, it) - 4f }
 
@@ -230,14 +262,47 @@ object PadesSigner {
     private fun latin1(s: String): String =
         Normalizer.normalize(s, Normalizer.Form.NFC).filter { it.code in 32..255 }
 
-    /** PDF de uma página A4 com o campo de assinatura (quadro do signatário); é mesclado pelo PDFBox. */
-    private fun visualTemplate(lines: List<String>): ByteArray {
-        val w = A4.width - 2 * MARGIN
-        val h = BOX_HEIGHT
-        val rect = PDRectangle(MARGIN, BOX_TOP - h, w, h)
+    /** Quadro do signatário na página de assinatura (origem no canto inferior esquerdo do quadro). */
+    private fun drawSignerBox(cs: PDPageContentStream, w: Float, h: Float, lines: List<String>) {
+        cs.setNonStrokingColor(0.94f, 0.96f, 0.98f)
+        cs.addRect(0f, 0f, w, h); cs.fill()
+        cs.setLineWidth(1f)
+        cs.setStrokingColor(BLUE[0], BLUE[1], BLUE[2])
+        cs.addRect(0.5f, 0.5f, w - 1f, h - 1f); cs.stroke()
+        cs.setNonStrokingColor(BLUE[0], BLUE[1], BLUE[2])
+        cs.addRect(0f, 0f, 5f, h); cs.fill()
+
+        val maxText = w - 30f
+        var y = h - 20f
+        lines.forEachIndexed { i, line ->
+            val (font, base) = when (i) {
+                0 -> PDType1Font.HELVETICA_BOLD to 8.5f
+                1 -> PDType1Font.HELVETICA_BOLD to 14f
+                else -> PDType1Font.HELVETICA to 9f
+            }
+            if (i == 0) cs.setNonStrokingColor(BLUE[0], BLUE[1], BLUE[2]) else cs.setNonStrokingColor(0f, 0f, 0f)
+            cs.beginText(); cs.setFont(font, fit(font, base, maxText, line)); cs.newLineAtOffset(18f, y); cs.showText(line); cs.endText()
+            y -= if (i == 1) 17f else 14f
+        }
+    }
+
+    /** Linhas longas (nome, AC): reduz a fonte até caber na largura. */
+    private fun fit(font: PDType1Font, base: Float, max: Float, line: String): Float {
+        val natural = font.getStringWidth(line) / 1000f * base
+        return if (natural > max) (base * max / natural).coerceAtLeast(5f) else base
+    }
+
+    /** PDF de uma página com o campo de assinatura cujo aspecto é o carimbo; é mesclado pelo PDFBox. */
+    private fun stampTemplate(srcPage: PDPage, stamp: StampSpec, lines: List<String>): ByteArray {
+        val media = srcPage.mediaBox
+        val w = minOf(StampSpec.WIDTH_PT, media.width)
+        val h = minOf(StampSpec.HEIGHT_PT, media.height)
+        val left = media.lowerLeftX + (stamp.x * media.width).coerceIn(0f, media.width - w)
+        val top = media.upperRightY - (stamp.y * media.height).coerceIn(0f, media.height - h)
+        val rect = PDRectangle(left, top - h, w, h)
 
         PDDocument().use { tpl ->
-            val page = PDPage(A4)
+            val page = PDPage(media)
             tpl.addPage(page)
             val acroForm = PDAcroForm(tpl)
             tpl.documentCatalog.acroForm = acroForm
@@ -259,28 +324,30 @@ object PadesSigner {
             widget.appearance = PDAppearanceDictionary().apply { setNormalAppearance(ap) }
 
             PDPageContentStream(tpl, ap).use { cs ->
-                cs.setNonStrokingColor(0.94f, 0.96f, 0.98f)
-                cs.addRect(0f, 0f, w, h); cs.fill()
-                cs.setLineWidth(1f)
+                cs.setLineWidth(0.8f)
                 cs.setStrokingColor(BLUE[0], BLUE[1], BLUE[2])
-                cs.addRect(0.5f, 0.5f, w - 1f, h - 1f); cs.stroke()
-                cs.setNonStrokingColor(BLUE[0], BLUE[1], BLUE[2])
-                cs.addRect(0f, 0f, 5f, h); cs.fill()
+                cs.addRect(0.4f, 0.4f, w - 0.8f, h - 0.8f)
+                cs.stroke()
+                cs.setNonStrokingColor(0f, 0f, 0f)
 
-                val maxText = w - 30f
-                var y = h - 20f
+                // QR code pequeno à esquerda, apontando para o validador do ITI.
+                val qrSize = minOf(h - 8f, 64f)
+                val textLeft = if (w - qrSize > 120f) {
+                    drawQr(cs, ITI_VALIDATOR_URL, 4f, (h - qrSize) / 2f, qrSize)
+                    qrSize + 9f
+                } else 5f
+
+                val maxText = w - textLeft - 4f
+                var y = h - 12f
                 lines.forEachIndexed { i, line ->
-                    val (font, base) = when (i) {
-                        0 -> PDType1Font.HELVETICA_BOLD to 8.5f
-                        1 -> PDType1Font.HELVETICA_BOLD to 14f
-                        else -> PDType1Font.HELVETICA to 9f
-                    }
-                    // Linhas longas (nome, AC): reduz a fonte até caber.
-                    val natural = font.getStringWidth(line) / 1000f * base
-                    val size = if (natural > maxText) (base * maxText / natural).coerceAtLeast(5f) else base
-                    if (i == 0) cs.setNonStrokingColor(BLUE[0], BLUE[1], BLUE[2]) else cs.setNonStrokingColor(0f, 0f, 0f)
-                    cs.beginText(); cs.setFont(font, size); cs.newLineAtOffset(18f, y); cs.showText(line); cs.endText()
-                    y -= if (i == 1) 17f else 14f
+                    val font = if (i == 1) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+                    val base = if (i == lines.lastIndex) 7.5f else 8.5f
+                    cs.beginText()
+                    cs.setFont(font, fit(font, base, maxText, line))
+                    cs.newLineAtOffset(textLeft, y)
+                    cs.showText(line)
+                    cs.endText()
+                    y -= 12.5f
                 }
             }
             val out = ByteArrayOutputStream()

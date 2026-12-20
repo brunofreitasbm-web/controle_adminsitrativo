@@ -55,6 +55,26 @@ class SigningTest {
         assertEquals("JOAO DA SILVA", r[0].signer)
     }
 
+    @Test fun appendsSignaturePageAndKeepsStampNearName() {
+        val out = tmp.newFile()
+        PadesSigner.sign(made().signer, blankPdf(2, "contrato.pdf"), out, StampSpec(-1, 0.1f, 0.8f, true), policy = PolicyVersion.V1_2)
+        System.getenv("SIGNED_COPY")?.let { out.copyTo(File(it), true) }
+        assertEquals(SigStatus.VALID, SignatureVerifier.verify(out).single().status)
+        PDDocument.load(out).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+            val text = org.apache.pdfbox.text.PDFTextStripper().apply { startPage = 3; endPage = 3 }.getText(doc)
+            assertTrue(text.contains("PÁGINA DE ASSINATURA DIGITAL"))
+            assertTrue(text.contains("contrato.pdf"))
+            assertTrue(text.contains("JOAO DA SILVA"))
+            assertTrue(text.contains("2.16.76.1.7.1.11.1.2"))
+            assertTrue(text.contains("carimbo de assinatura da página 2"))
+            assertTrue(doc.getPage(2).annotations.isEmpty())
+            assertEquals("Sig", doc.getPage(1).annotations.single().cosObject.getNameAsString(org.apache.pdfbox.cos.COSName.FT))
+        }
+        val m = PadesSigner.qrMatrix(ITI_VALIDATOR_URL)
+        assertTrue(m.width >= 21)
+    }
+
     @Test fun lastPageWhenIndexNegative() {
         val out = tmp.newFile()
         PadesSigner.sign(made().signer, blankPdf(3), out, StampSpec(-1, 0.1f, 0.8f, true))
@@ -72,6 +92,7 @@ class SigningTest {
         val r = SignatureVerifier.verify(b)
         assertEquals(2, r.size)
         assertTrue(r.all { it.status != SigStatus.INVALID })
+        PDDocument.load(b).use { assertEquals(3, it.numberOfPages) } // cada assinatura acrescenta a sua página
     }
 
     @Test fun tamperingIsDetected() {

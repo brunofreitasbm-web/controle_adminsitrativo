@@ -4,25 +4,38 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.app.assinador.MainViewModel
 import br.app.assinador.sign.FileResult
-import br.app.assinador.sign.ITI_VALIDATOR_URL
+import br.app.assinador.sign.StampSpec
 import br.app.assinador.verify.SigStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import br.app.assinador.sign.ITI_VALIDATOR_URL
 
 private val Blue = Color(0xFF1F4E79)
 
@@ -101,8 +114,14 @@ private fun SignScreen(vm: MainViewModel) {
     } else {
         vm.names.forEach { Text("• $it", maxLines = 1) }
 
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(vm.lastPage, { vm.chooseLastPage(true) }, { Text("Última página") })
+            FilterChip(!vm.lastPage, { vm.chooseLastPage(false) }, { Text("Primeira página") })
+        }
+        Text("Arraste o carimbo para perto do seu nome (a posição fica salva).", color = Color.Gray, fontSize = 13.sp)
+        StampPreview(vm)
         Text(
-            "Será acrescentada ao final de cada PDF uma página de assinatura com seus dados, " +
+            "Também será acrescentada ao final do PDF uma página de assinatura com seus dados, " +
                 "a impressão digital do documento e um QR code para conferir a autenticidade no ITI.",
             color = Color.Gray, fontSize = 13.sp,
         )
@@ -145,6 +164,43 @@ private fun CertCard(vm: MainViewModel) {
 }
 
 @Composable
+private fun StampPreview(vm: MainViewModel) {
+    val p = vm.preview ?: return
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val aspect = p.bitmap.width.toFloat() / p.bitmap.height
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(aspect).border(1.dp, Color.LightGray).onSizeChanged { size = it },
+    ) {
+        Image(p.bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
+        if (size.width > 0) {
+            val density = LocalDensity.current
+            val wFrac = (StampSpec.WIDTH_PT / p.widthPt).coerceAtMost(1f)
+            val hFrac = (StampSpec.HEIGHT_PT / p.heightPt).coerceAtMost(1f)
+            val wDp = with(density) { (wFrac * size.width).toDp() }
+            val hDp = with(density) { (hFrac * size.height).toDp() }
+            Box(
+                Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset((vm.stampX * size.width).toInt(), (vm.stampY * size.height).toInt()) }
+                    .size(wDp, hDp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Blue.copy(alpha = 0.25f))
+                    .border(1.5.dp, Blue)
+                    .pointerInput(size, wFrac, hFrac) {
+                        detectDragGestures(onDragEnd = { vm.commitStamp() }) { change, drag: Offset ->
+                            change.consume()
+                            vm.moveStamp(
+                                (vm.stampX + drag.x / size.width).coerceIn(0f, 1f - wFrac),
+                                (vm.stampY + drag.y / size.height).coerceIn(0f, 1f - hFrac),
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Text("Carimbo de assinatura", color = Blue, fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
 private fun Results(vm: MainViewModel) {
     val ctx = LocalContext.current
     val results = vm.results!!
@@ -169,7 +225,7 @@ private fun Results(vm: MainViewModel) {
         Text(
             "Visualizadores de PDF do celular mostram só o selo, sem conferir a assinatura. " +
                 "Para comprovar que ela é válida (ICP-Brasil), envie o PDF assinado em validar.iti.gov.br. " +
-                "Quem recebe pode fazer o mesmo pelo QR code da página de assinatura.",
+                "Quem recebe pode fazer o mesmo pelo QR code do carimbo ou da página de assinatura.",
             fontSize = 12.sp, color = Color.Gray,
         )
     }
