@@ -3,6 +3,7 @@ package br.app.assinador
 import androidx.test.core.app.ApplicationProvider
 import br.app.assinador.cert.SignerKey
 import br.app.assinador.sign.PadesSigner
+import br.app.assinador.sign.StampSpec
 import br.app.assinador.verify.SigStatus
 import br.app.assinador.verify.SignatureVerifier
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -49,7 +50,7 @@ class SigningTest {
 
     @Test fun signsAndAppendsSignaturePage() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(2), out, "contrato.pdf")
+        PadesSigner.sign(testSigner(), blankPdf(2), out, StampSpec(-1, 0.1f, 0.8f), "contrato.pdf")
         System.getenv("SIGNED_COPY")?.let { out.copyTo(File(it), true) }
         val r = SignatureVerifier.verify(out)
         assertEquals(1, r.size)
@@ -61,19 +62,22 @@ class SigningTest {
             assertTrue(text.contains("PÁGINA DE ASSINATURA DIGITAL"))
             assertTrue(text.contains("contrato.pdf"))
             assertTrue(text.contains("validar.iti.gov.br"))
-            // O campo de assinatura (quadro do signatário) fica na página nova.
-            val widget = doc.getPage(2).annotations.single()
-            assertTrue(widget.cosObject.getDictionaryObject(com.tom_roush.pdfbox.cos.COSName.FT) != null ||
-                widget.cosObject.getDictionaryObject(com.tom_roush.pdfbox.cos.COSName.PARENT) != null)
+            assertTrue(text.contains("JOAO DA SILVA"))
+            assertTrue(text.contains("carimbo de assinatura da página 2"))
+            // O carimbo (campo de assinatura) fica na última página original, perto do nome; a página nova não tem campo.
+            assertTrue(doc.getPage(2).annotations.isEmpty())
             assertTrue(doc.getPage(0).annotations.isEmpty())
+            val widget = doc.getPage(1).annotations.single()
+            assertEquals("Sig", widget.cosObject.getNameAsString(com.tom_roush.pdfbox.cos.COSName.FT))
+            assertTrue(widget.rectangle.width > 200f)
         }
     }
 
     @Test fun secondSignatureAddsItsOwnPageAndKeepsFirstValid() {
         val signer = testSigner()
         val a = tmp.newFile(); val b = tmp.newFile()
-        PadesSigner.sign(signer, blankPdf(1), a, "a.pdf")
-        PadesSigner.sign(signer, a, b, "a_assinado.pdf")
+        PadesSigner.sign(signer, blankPdf(1), a, StampSpec(0, 0.1f, 0.8f), "a.pdf")
+        PadesSigner.sign(signer, a, b, StampSpec(0, 0.5f, 0.8f), "a_assinado.pdf")
         val r = SignatureVerifier.verify(b)
         assertEquals(2, r.size)
         assertEquals(SigStatus.MODIFIED_AFTER, r[0].status) // revisão anterior: íntegra, com acréscimos depois
@@ -83,7 +87,7 @@ class SigningTest {
 
     @Test fun tamperingIsDetected() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(1), out)
+        PadesSigner.sign(testSigner(), blankPdf(1), out, StampSpec(0, 0.1f, 0.8f))
         val bytes = out.readBytes()
         val i = String(bytes, Charsets.ISO_8859_1).indexOf("/Type /Catalog").takeIf { it >= 0 } ?: 20
         bytes[i] = (bytes[i] + 1).toByte()
@@ -93,7 +97,7 @@ class SigningTest {
 
     @Test fun signatureCarriesAdRbPolicy() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(1), out)
+        PadesSigner.sign(testSigner(), blankPdf(1), out, StampSpec(0, 0.1f, 0.8f))
         val bytes = out.readBytes()
         PDDocument.load(out).use { doc ->
             val sig = doc.signatureDictionaries.first()

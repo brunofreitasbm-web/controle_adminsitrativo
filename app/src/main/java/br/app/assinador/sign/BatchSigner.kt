@@ -27,7 +27,7 @@ object BatchSigner {
     }
 
     /** Assina todos; uma falha não interrompe os demais. Saída: Download/Assinados/<nome>_assinado.pdf */
-    fun run(context: Context, signer: SignerKey, uris: List<Uri>, onProgress: (Int) -> Unit): List<FileResult> =
+    fun run(context: Context, signer: SignerKey, uris: List<Uri>, stamp: StampSpec, onProgress: (Int) -> Unit): List<FileResult> =
         uris.mapIndexed { i, uri ->
             onProgress(i)
             val name = displayName(context, uri)
@@ -35,7 +35,7 @@ object BatchSigner {
             val tmpOut = File(context.cacheDir, "out_$i.pdf")
             try {
                 context.contentResolver.openInputStream(uri)!!.use { s -> tmpIn.outputStream().use { s.copyTo(it) } }
-                PadesSigner.sign(signer, tmpIn, tmpOut, name)
+                PadesSigner.sign(signer, tmpIn, tmpOut, stamp, name)
                 FileResult(name, save(context, tmpOut, name.removeSuffix(".pdf").removeSuffix(".PDF") + "_assinado.pdf"), null)
             } catch (e: Exception) {
                 FileResult(name, null, e.message ?: e.javaClass.simpleName)
