@@ -27,7 +27,7 @@ object BatchSigner {
     }
 
     /** Assina todos; uma falha não interrompe os demais. Saída: Download/Assinados/<nome>_assinado.pdf */
-    fun run(context: Context, signer: SignerKey, uris: List<Uri>, stamp: StampSpec, onProgress: (Int) -> Unit): List<FileResult> =
+    fun run(context: Context, signer: SignerKey, uris: List<Uri>, onProgress: (Int) -> Unit): List<FileResult> =
         uris.mapIndexed { i, uri ->
             onProgress(i)
             val name = displayName(context, uri)
@@ -35,10 +35,7 @@ object BatchSigner {
             val tmpOut = File(context.cacheDir, "out_$i.pdf")
             try {
                 context.contentResolver.openInputStream(uri)!!.use { s -> tmpIn.outputStream().use { s.copyTo(it) } }
-                val last = stamp.pageIndex < 0
-                // pageIndex negativo = última página; resolvido por documento
-                val effective = if (last) stamp.copy(pageIndex = lastPage(tmpIn)) else stamp
-                PadesSigner.sign(signer, tmpIn, tmpOut, effective)
+                PadesSigner.sign(signer, tmpIn, tmpOut, name)
                 FileResult(name, save(context, tmpOut, name.removeSuffix(".pdf").removeSuffix(".PDF") + "_assinado.pdf"), null)
             } catch (e: Exception) {
                 FileResult(name, null, e.message ?: e.javaClass.simpleName)
@@ -46,9 +43,6 @@ object BatchSigner {
                 tmpIn.delete(); tmpOut.delete()
             }
         }
-
-    private fun lastPage(f: File): Int =
-        com.tom_roush.pdfbox.pdmodel.PDDocument.load(f).use { it.numberOfPages - 1 }
 
     private fun save(context: Context, file: File, name: String): Uri {
         val values = ContentValues().apply {
