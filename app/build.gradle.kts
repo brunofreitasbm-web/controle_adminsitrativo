@@ -63,6 +63,8 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.madgag.spongycastle:prov:1.58.0.0")
     implementation("com.madgag.spongycastle:bcpkix-jdk15on:1.58.0.0")
+    // QR code do selo (só o gerador da matriz; o desenho é vetorial, feito pelo PDFBox)
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.12.2")

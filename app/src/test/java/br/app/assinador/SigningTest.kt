@@ -3,7 +3,6 @@ package br.app.assinador
 import androidx.test.core.app.ApplicationProvider
 import br.app.assinador.cert.SignerKey
 import br.app.assinador.sign.PadesSigner
-import br.app.assinador.sign.StampSpec
 import br.app.assinador.verify.SigStatus
 import br.app.assinador.verify.SignatureVerifier
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -48,29 +47,43 @@ class SigningTest {
         return f
     }
 
-    @Test fun signsAndVerifiesVisible() {
+    @Test fun signsAndAppendsSignaturePage() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(2), out, StampSpec(1, 0.1f, 0.8f, true))
+        PadesSigner.sign(testSigner(), blankPdf(2), out, "contrato.pdf")
         System.getenv("SIGNED_COPY")?.let { out.copyTo(File(it), true) }
         val r = SignatureVerifier.verify(out)
         assertEquals(1, r.size)
         assertEquals(SigStatus.VALID, r[0].status)
         assertEquals("JOAO DA SILVA", r[0].signer)
+        PDDocument.load(out).use { doc ->
+            assertEquals(3, doc.numberOfPages)
+            val text = com.tom_roush.pdfbox.text.PDFTextStripper().apply { startPage = 3; endPage = 3 }.getText(doc)
+            assertTrue(text.contains("PÁGINA DE ASSINATURA DIGITAL"))
+            assertTrue(text.contains("contrato.pdf"))
+            assertTrue(text.contains("validar.iti.gov.br"))
+            // O campo de assinatura (quadro do signatário) fica na página nova.
+            val widget = doc.getPage(2).annotations.single()
+            assertTrue(widget.cosObject.getDictionaryObject(com.tom_roush.pdfbox.cos.COSName.FT) != null ||
+                widget.cosObject.getDictionaryObject(com.tom_roush.pdfbox.cos.COSName.PARENT) != null)
+            assertTrue(doc.getPage(0).annotations.isEmpty())
+        }
     }
 
-    @Test fun signsInvisibleAndSecondSignatureKeepsFirstValid() {
+    @Test fun secondSignatureAddsItsOwnPageAndKeepsFirstValid() {
         val signer = testSigner()
         val a = tmp.newFile(); val b = tmp.newFile()
-        PadesSigner.sign(signer, blankPdf(1), a, StampSpec(0, 0f, 0f, false))
-        PadesSigner.sign(signer, a, b, StampSpec(0, 0.1f, 0.1f, true))
+        PadesSigner.sign(signer, blankPdf(1), a, "a.pdf")
+        PadesSigner.sign(signer, a, b, "a_assinado.pdf")
         val r = SignatureVerifier.verify(b)
         assertEquals(2, r.size)
-        assertTrue(r.all { it.status != SigStatus.INVALID })
+        assertEquals(SigStatus.MODIFIED_AFTER, r[0].status) // revisão anterior: íntegra, com acréscimos depois
+        assertEquals(SigStatus.VALID, r[1].status)
+        PDDocument.load(b).use { assertEquals(3, it.numberOfPages) }
     }
 
     @Test fun tamperingIsDetected() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(1), out, StampSpec(0, 0.1f, 0.8f, true))
+        PadesSigner.sign(testSigner(), blankPdf(1), out)
         val bytes = out.readBytes()
         val i = String(bytes, Charsets.ISO_8859_1).indexOf("/Type /Catalog").takeIf { it >= 0 } ?: 20
         bytes[i] = (bytes[i] + 1).toByte()
@@ -80,7 +93,7 @@ class SigningTest {
 
     @Test fun signatureCarriesAdRbPolicy() {
         val out = tmp.newFile()
-        PadesSigner.sign(testSigner(), blankPdf(1), out, StampSpec(0, 0.1f, 0.8f, true))
+        PadesSigner.sign(testSigner(), blankPdf(1), out)
         val bytes = out.readBytes()
         PDDocument.load(out).use { doc ->
             val sig = doc.signatureDictionaries.first()
@@ -93,5 +106,21 @@ class SigningTest {
             assertEquals("2.16.76.1.7.1.11.1.3", id.sigPolicyId.id)
             assertTrue(attrs.get(org.spongycastle.asn1.cms.CMSAttributes.signingTime) == null)
         }
+    }
+
+    @Test fun qrCodePointsToItiValidator() {
+        val m = PadesSigner.qrMatrix(br.app.assinador.sign.ITI_VALIDATOR_URL)
+        assertTrue(m.width >= 21 && m.width == m.height)
+        val pad = 4
+        val side = m.width + 2 * pad
+        val pixels = IntArray(side * side) { i ->
+            val x = i % side - pad; val y = i / side - pad
+            if (x in 0 until m.width && y in 0 until m.height && m.get(x, y)) 0xFF000000.toInt() else -1
+        }
+        val decoded = com.google.zxing.qrcode.QRCodeReader().decode(
+            com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(side, side, pixels))),
+            mapOf(com.google.zxing.DecodeHintType.PURE_BARCODE to true),
+        )
+        assertEquals("https://validar.iti.gov.br", decoded.text)
     }
 }
