@@ -1,7 +1,8 @@
 """Abre o Assinador como um app (janela própria, sem abas/login do navegador).
 
-Inicia o servidor local se preciso, abre o Edge/Chrome em modo --app com um perfil isolado
-e, ao fechar a janela, encerra o servidor que ele mesmo iniciou.
+Antes de abrir, verifica e aplica automaticamente atualizações seguras (fast-forward)
+do repositório GitHub. Inicia o servidor local se preciso, abre o Edge/Chrome em modo
+--app com um perfil isolado e, ao fechar a janela, encerra o servidor que ele iniciou.
 """
 import os
 import socket
@@ -10,7 +11,12 @@ import sys
 import time
 from pathlib import Path
 
-AQUI = Path(__file__).parent
+AQUI = Path(__file__).resolve().parent
+if str(AQUI) not in sys.path:
+    sys.path.insert(0, str(AQUI))
+
+import atualizador  # noqa: E402
+
 PORTA = 5055
 URL = f"http://127.0.0.1:{PORTA}"
 NAVEGADORES = [
@@ -28,11 +34,22 @@ def no_ar() -> bool:
         return s.connect_ex(("127.0.0.1", PORTA)) == 0
 
 
+# 1) Auto-atualização segura via Git (fast-forward apenas; preserva trabalho local e git push).
+resultado_update = atualizador.atualizar()
+
+# 2) Inicia o servidor local já com o código atualizado.
 servidor = None
 if not no_ar():
     pythonw = Path(sys.executable).with_name("pythonw.exe")
-    servidor = subprocess.Popen([str(pythonw if pythonw.exists() else sys.executable), str(AQUI / "app.py")],
-                                cwd=AQUI, creationflags=0x08000000)  # sem janela de console
+    env = os.environ.copy()
+    if resultado_update.status == "atualizado":
+        env["ASSINADOR_UPDATE_MSG"] = resultado_update.mensagem
+    servidor = subprocess.Popen(
+        [str(pythonw if pythonw.exists() else sys.executable), str(AQUI / "app.py")],
+        cwd=AQUI,
+        env=env,
+        creationflags=0x08000000,  # sem janela de console
+    )
     for _ in range(50):
         if no_ar():
             break
@@ -41,8 +58,14 @@ if not no_ar():
 navegador = next((n for n in NAVEGADORES if os.path.exists(n)), None)
 if navegador:
     perfil = AQUI / "dados" / "perfil-navegador"
-    subprocess.run([navegador, f"--app={URL}", f"--user-data-dir={perfil}", "--no-first-run",
-                    "--window-size=900,820", "--disable-sync"])
+    subprocess.run([
+        navegador,
+        f"--app={URL}",
+        f"--user-data-dir={perfil}",
+        "--no-first-run",
+        "--window-size=900,820",
+        "--disable-sync",
+    ])
 else:
     import webbrowser
     webbrowser.open(URL)

@@ -86,7 +86,8 @@ def _politica() -> CAdESSignedAttrSpec:
 
 
 def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: float, visivel: bool = True,
-            nome_arquivo: str = "documento.pdf") -> bytes:
+            nome_arquivo: str = "documento.pdf", usar_imagem: bool = True,
+            imagem_selo: str | bytes | None = None) -> bytes:
     """x, y: fração (0..1) do canto superior esquerdo do carimbo em relação à página [pagina] (do PDF original)."""
     t = titular(signer)
     agora = datetime.now().astimezone()
@@ -112,9 +113,10 @@ def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: 
         data = agora.strftime("%d/%m/%Y %H:%M:%S %z")
         linhas = ["Assinado digitalmente por:", t.nome, f"{t.rotulo}: {t.documento}" if t.documento else "",
                   f"Data: {data}", f"Detalhes na página de assinatura (p. {n_paginas + 1})"]
+        img_efetiva = (imagem_selo if imagem_selo is not None else DISTINTIVO) if usar_imagem else None
         fd, aparencia = tempfile.mkstemp(suffix=".pdf")  # o pyHanko lê o arquivo só na hora de assinar
         with os.fdopen(fd, "wb") as f:
-            f.write(_carimbo([l for l in linhas if l], w_, h_))
+            f.write(_carimbo([l for l in linhas if l], w_, h_, imagem_selo=img_efetiva))
         estilo = StaticStampStyle.from_pdf_file(aparencia, border_width=0)
         ps = signers.PdfSigner(
             meta, signer=signer, stamp_style=estilo,
@@ -216,18 +218,23 @@ def _qr(p, x, y, tamanho, texto=VALIDADOR_ITI):
     sh.commit()
 
 
-def _carimbo(linhas, w, h) -> bytes:
-    """Aparência do carimbo (igual aos apps Android e Windows): distintivo da ABM em preto e branco,
+def _carimbo(linhas, w, h, imagem_selo: str | bytes | None = DISTINTIVO) -> bytes:
+    """Aparência do carimbo (igual aos apps Android e Windows): imagem/distintivo opcional à esquerda,
     dados do signatário e QR code do validador do ITI, com moldura preta."""
     d = fitz.open()
     p = d.new_page(width=w, height=h)
     p.draw_rect(fitz.Rect(0.5, 0.5, w - 0.5, h - 0.5), color=(0, 0, 0), width=1)
     esq = 6
-    if w > 200 and os.path.exists(DISTINTIVO):
+    if w > 200 and imagem_selo:
         alt = h - 10
         larg = alt * 240 / 290
-        p.insert_image(fitz.Rect(5, 5, 5 + larg, 5 + alt), filename=DISTINTIVO, keep_proportion=True)
-        esq = 5 + larg + 8
+        ret = fitz.Rect(5, 5, 5 + larg, 5 + alt)
+        if isinstance(imagem_selo, (bytes, bytearray)):
+            p.insert_image(ret, stream=bytes(imagem_selo), keep_proportion=True)
+            esq = 5 + larg + 8
+        elif isinstance(imagem_selo, (str, os.PathLike)) and os.path.exists(imagem_selo):
+            p.insert_image(ret, filename=str(imagem_selo), keep_proportion=True)
+            esq = 5 + larg + 8
     qr = min(h - 22, 62)
     dir_ = w - 5
     if w - esq > 150 + qr:

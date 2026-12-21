@@ -8,4 +8,5 @@ captures/
 *.p12
 
 local/dados/
+local/AssinarPDF.exe
 __pycache__/

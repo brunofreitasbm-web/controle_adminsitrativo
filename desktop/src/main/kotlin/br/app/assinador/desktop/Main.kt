@@ -12,11 +12,17 @@ import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
+import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.concurrent.TimeUnit
@@ -153,7 +159,12 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
     }
     private val log = JTextArea(6, 40).apply { isEditable = false; font = Font(Font.MONOSPACED, Font.PLAIN, 12) }
     private val signBtn = JButton("ASSINAR").apply { font = font.deriveFont(Font.BOLD, 14f) }
+    private val shareBtn = JButton("Compartilhar").apply {
+        isVisible = false
+        toolTipText = "Abrir WhatsApp Web e copiar o(s) PDF(s) assinado(s) para colar com Ctrl+V"
+    }
     private val status = JLabel(" ")
+    private var lastSigned: List<File> = emptyList()
 
     private var renderToken = 0
 
@@ -204,7 +215,8 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
         val verifyBtn = JButton("Verificar assinaturas…").apply { addActionListener { verifyDialog() } }
         val openBtn = JButton("Abrir pasta dos assinados").apply { addActionListener { openOutputFolder() } }
         signBtn.addActionListener { signAll() }
-        val actions = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply { add(signBtn); add(verifyBtn); add(openBtn); add(status) }
+        shareBtn.addActionListener { shareOnWhatsApp() }
+        val actions = JPanel(FlowLayout(FlowLayout.LEFT, 6, 0)).apply { add(signBtn); add(shareBtn); add(verifyBtn); add(openBtn); add(status) }
         add(JPanel(BorderLayout(4, 4)).apply {
             add(actions, BorderLayout.NORTH)
             add(JScrollPane(log), BorderLayout.CENTER)
@@ -371,10 +383,15 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
                 try {
                     val res = get()
                     res.forEach { r -> log(if (r.output != null) "✔ ${r.name} → ${r.output.absolutePath}" else "✘ ${r.name}: ${r.error}") }
-                    val ok = res.count { it.error == null }
-                    log("$ok de ${res.size} assinado(s).")
-                    if (ok > 0) listModel.clear()
-                    else JOptionPane.showMessageDialog(this@App, "Nenhum arquivo foi assinado. Veja o registro abaixo.", "Assinar", JOptionPane.ERROR_MESSAGE)
+                    val okFiles = res.mapNotNull { it.output }
+                    log("${okFiles.size} de ${res.size} assinado(s).")
+                    if (okFiles.isNotEmpty()) {
+                        lastSigned = okFiles
+                        shareBtn.isVisible = true
+                        listModel.clear()
+                    } else {
+                        JOptionPane.showMessageDialog(this@App, "Nenhum arquivo foi assinado. Veja o registro abaixo.", "Assinar", JOptionPane.ERROR_MESSAGE)
+                    }
                 } catch (e: Exception) {
                     log("Erro: ${e.cause?.message ?: e.message}")
                 }
@@ -410,6 +427,34 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
         val out = dir?.let { File(it, BatchSigner.OUTPUT_DIR) }?.takeIf { it.isDirectory } ?: dir
         if (out == null || !out.isDirectory) { log("Ainda não há pasta de saída."); return }
         try { Desktop.getDesktop().open(out) } catch (e: Exception) { log("Não foi possível abrir ${out.absolutePath}") }
+    }
+
+    private fun shareOnWhatsApp() {
+        val files = lastSigned.filter { it.isFile }
+        if (files.isEmpty()) { log("Nenhum arquivo assinado disponível para compartilhar."); return }
+        try {
+            val transferable = object : Transferable {
+                override fun getTransferDataFlavors() = arrayOf(DataFlavor.javaFileListFlavor)
+                override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.javaFileListFlavor
+                override fun getTransferData(flavor: DataFlavor): Any =
+                    if (isDataFlavorSupported(flavor)) files else throw UnsupportedFlavorException(flavor)
+            }
+            Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
+        } catch (_: Exception) {
+            // Se falhar o clipboard, ainda abre o WhatsApp Web normalmente.
+        }
+        val texto = if (files.size == 1) {
+            "Segue o documento assinado digitalmente: ${files.first().name}\n${files.first().absolutePath}"
+        } else {
+            "Seguem os documentos assinados digitalmente:\n" + files.joinToString("\n") { "- ${it.name}" }
+        }
+        val url = "https://web.whatsapp.com/send?text=" + URLEncoder.encode(texto, StandardCharsets.UTF_8)
+        try {
+            Desktop.getDesktop().browse(URI(url))
+            log("WhatsApp Web aberto! Escolha o contato e pressione Ctrl+V para anexar o(s) PDF(s).")
+        } catch (e: Exception) {
+            log("Não foi possível abrir o WhatsApp Web: ${e.message}")
+        }
     }
 }
 
