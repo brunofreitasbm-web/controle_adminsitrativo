@@ -33,9 +33,12 @@ digitais e mostram só a aparência. Quem prova a validade é o Verificador do I
 Adobe Acrobat Reader no computador. O QR não carrega o arquivo: a pessoa envia o PDF digital no site do ITI.
 
 ## Instalar
-O APK é gerado pelo GitHub Actions (aba **Actions → Build APK → artefato `assinador-apk`**). O APK usa uma
-chave fixa (`app/debug.keystore`), então novas versões instalam por cima sem apagar o certificado importado.
-Ative "instalar apps desconhecidos" para o navegador/Arquivos.
+1. No [Obtainium](https://github.com/ImranR98/Obtainium), toque em **Adicionar app** e cole
+   `https://github.com/brunofreitasbm-web/controle_adminsitrativo`.
+2. Toque em **Instalar** e permita "instalar apps desconhecidos" para o Obtainium.
+
+Todo push na `main` publica uma Release `v1.0.N` com o APK, e o Obtainium oferece a atualização. O APK usa uma chave fixa
+(`app/debug.keystore`), então novas versões instalam por cima sem apagar o certificado importado.
 
 ## Limites conhecidos
 - Gera **PAdES AD-RB v1.3** (CAdES-detached, SHA-256, cadeia embutida, `signingCertificateV2` e `sigPolicyId`
@@ -46,7 +49,7 @@ Ative "instalar apps desconhecidos" para o navegador/Arquivos.
 - A chave importada não pode ser exportada: guarde o .pfx original.
 
 ## Desenvolvimento
-`./gradlew :app:testDebugUnitTest :app:assembleDebug` (precisa de Android SDK 34 e JDK 17+).
+`./gradlew :app:testDebugUnitTest :app:assembleRelease` (precisa de Android SDK 34 e JDK 17+).
 
 ## Windows (.exe)
 Versão para PC em `desktop/` (Kotlin + Swing, mesmo motor de assinatura PAdES AD-RB do app Android).

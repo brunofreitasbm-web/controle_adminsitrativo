@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val numeroDaVersao = System.getenv("APP_VERSION_CODE")?.toInt() ?: 1
+
 android {
     namespace = "br.app.assinador"
     compileSdk = 34
@@ -11,8 +13,8 @@ android {
         applicationId = "br.app.assinador"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = numeroDaVersao
+        versionName = "1.0.$numeroDaVersao"
     }
 
     // Keystore fixo no repositório: mantém a mesma assinatura do APK entre builds,
