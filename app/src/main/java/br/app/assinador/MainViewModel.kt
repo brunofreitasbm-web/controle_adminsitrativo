@@ -35,6 +35,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var preview by mutableStateOf<Preview?>(null); private set
     var stampX by mutableStateOf(prefs.x); private set
     var stampY by mutableStateOf(prefs.y); private set
+    var stampScale by mutableStateOf(prefs.scale); private set
     var lastPage by mutableStateOf(prefs.lastPage); private set
     var busy by mutableStateOf(false); private set
     var progress by mutableStateOf(0 to 0); private set
@@ -74,8 +75,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reset() { files = emptyList(); names = emptyList(); preview = null; results = null }
 
-    fun moveStamp(x: Float, y: Float) { stampX = x; stampY = y }
-    fun commitStamp() { prefs.x = stampX; prefs.y = stampY }
+    fun moveStamp(x: Float, y: Float, scale: Float = stampScale) { stampX = x; stampY = y; stampScale = scale }
+    fun commitStamp() { prefs.x = stampX; prefs.y = stampY; prefs.scale = stampScale }
     fun chooseLastPage(v: Boolean) { lastPage = v; prefs.lastPage = v; viewModelScope.launch { loadPreview() } }
 
     private suspend fun loadPreview() {
@@ -104,7 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val signer = CertificateStore.load() ?: run { error = "Certificado não encontrado. Importe novamente."; return@launch }
         busy = true
         progress = 0 to files.size
-        val spec = StampSpec(if (lastPage) -1 else 0, stampX, stampY)
+        val spec = StampSpec(if (lastPage) -1 else 0, stampX, stampY, stampScale)
         try {
             results = withContext(Dispatchers.IO) {
                 BatchSigner.run(ctx, signer, files, spec) { i -> progress = i + 1 to files.size }

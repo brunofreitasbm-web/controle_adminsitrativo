@@ -161,3 +161,19 @@ assert validate_pdf_signature(PdfFileReader(io.BytesIO(out_custom)).embedded_sig
 r_del = client.delete("/api/selo/imagem", headers=headers)
 assert r_del.status_code == 200 and r_del.get_json()["personalizada"] is False
 print("imagem opcional do carimbo (checkbox + upload + validações + restaurar padrão): OK")
+
+# --- Tamanho do carimbo (escala proporcional, com limites e sem sair da página) ---
+for esc, esperado in ((0.5, 0.5), (1, 1), (1.8, 1.8), (9, 1.8), (0.01, 0.5)):
+    o = assinar.assinar(sg, d.tobytes(), 0, .02, .3, True, escala=esc)
+    assert validate_pdf_signature(PdfFileReader(io.BytesIO(o)).embedded_signatures[0]).intact
+    with fitz.open(stream=o, filetype="pdf") as r:
+        ret = next(r[0].widgets()).rect
+        assert abs(ret.width - 300 * esperado) < 1 and abs(ret.height - 84 * esperado) < 1, (esc, ret)
+r_prev = client.post("/api/preview", data={"pdf": (io.BytesIO(d.tobytes()), "a.pdf")}, headers=headers)
+assert float(r_prev.headers["X-Largura"]) == 595 and float(r_prev.headers["X-Altura"]) == 842
+with patch.object(app_mod, "_signer", return_value=sg):
+    r_ass = client.post("/api/assinar", data={"pdf": (io.BytesIO(d.tobytes()), "tam.pdf"), "x": ".02", "y": ".3", "escala": "1.5"}, headers=headers)
+assert r_ass.get_json()["resultados"][0]["ok"], r_ass.get_json()
+with fitz.open(tmp / "tam_assinado.pdf") as r:
+    assert abs(next(r[0].widgets()).rect.width - 450) < 1
+print("tamanho do carimbo: OK (50% a 180%, proporcional)")

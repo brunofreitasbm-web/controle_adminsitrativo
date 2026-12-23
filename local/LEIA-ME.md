@@ -7,8 +7,8 @@ Roda em `http://127.0.0.1:5055` (só esta máquina enxerga).
 1. Abra pelo atalho **Assinar PDF** na Área de Trabalho (ou gere/abra `AssinarPDF.exe` com `python build_exe.py`, ou dê dois cliques em `iniciar.bat`).
 2. Primeira vez: escolha o `.pfx` e digite a senha → **Salvar**. Fica guardado em `local/dados/`
    (a senha é cifrada com o Windows DPAPI: só abre na sua conta deste PC).
-3. Arraste um ou vários PDFs, clique na página para posicionar o carimbo perto do seu nome, **ASSINAR**.
-   - **Imagem/distintivo no carimbo (opcional):** marque ou desmarque **Usar imagem no carimbo** sem perder a imagem carregada. Clique em **Trocar imagem…** (ou arraste uma imagem PNG, JPG ou WebP até 5 MB) para substituir o distintivo a qualquer momento — a imagem fica salva apenas neste PC (`local/dados/selo_custom.png`) — ou use **Restaurar padrão** para voltar ao distintivo da ABM.
+3. Arraste um ou vários PDFs, arraste o carimbo para perto do seu nome (um dos cantos muda o tamanho, de 50% a 180%), **ASSINAR**.
+   - **Imagem/distintivo no carimbo (opcional):** marque ou desmarque **Usar imagem no carimbo** sem perder a imagem carregada. Clique em **Trocar imagem…** (ou arraste uma imagem PNG, JPG ou WebP até 5 MB) para substituir a imagem a qualquer momento — a imagem fica salva apenas neste PC (`local/dados/selo_custom.png`) — ou use **Restaurar padrão** para voltar à imagem padrão (capacete e machados).
    Ao final de cada PDF é acrescentada a página de assinatura (dados do documento e do signatário, QR code do ITI).
 4. Saída: `Downloads\Assinados\<nome>_assinado.pdf`.
 5. Clique em **Compartilhar** ao lado do arquivo assinado (ou **Compartilhar todos no WhatsApp**):

@@ -99,9 +99,12 @@ def preview():
     pagina = int(request.form.get("pagina", 0))
     with fitz.open(stream=pdf, filetype="pdf") as d:
         n = len(d)
-        png = d[min(max(pagina, 0), n - 1)].get_pixmap(dpi=70).tobytes("png")
+        pg = d[min(max(pagina, 0), n - 1)]
+        larg, alt = pg.mediabox.width, pg.mediabox.height
+        png = pg.get_pixmap(dpi=70).tobytes("png")
     r = send_file(io.BytesIO(png), mimetype="image/png")
     r.headers["X-Paginas"] = str(n)
+    r.headers["X-Largura"], r.headers["X-Altura"] = str(larg), str(alt)  # em pontos
     return r
 
 
@@ -111,6 +114,7 @@ def assinar_pdfs():
     if not s:
         return jsonify(erro="Cadastre o certificado primeiro"), 400
     x, y = float(request.form["x"]), float(request.form["y"])
+    escala = float(request.form.get("escala", 1))
     pagina = int(request.form.get("pagina", 0))
     visivel = request.form.get("visivel", "1") == "1"
     usar_imagem = request.form.get("usar_imagem", "1") == "1"
@@ -130,6 +134,7 @@ def assinar_pdfs():
                 nome_arquivo=f.filename or "documento.pdf",
                 usar_imagem=usar_imagem,
                 imagem_selo=imagem_selo,
+                escala=escala,
             ))
             resultados.append({"arquivo": destino.name, "ok": True})
         except Exception as e:  # noqa: BLE001
@@ -292,7 +297,10 @@ input[type=password],input[type=number]{padding:8px;border:1px solid var(--bd);b
 #drop.on{border-color:var(--ac)}
 #wrap{position:relative;display:inline-block;margin-top:10px;line-height:0;cursor:crosshair;border:1px solid var(--bd)}
 #wrap img{max-width:100%;max-height:70vh}
-#selo{position:absolute;border:2px solid #1f5078;background:rgba(31,80,120,.15);pointer-events:none}
+#selo{position:absolute;box-sizing:border-box;border:2px solid #1f5078;background:rgba(31,80,120,.15);cursor:move;touch-action:none;user-select:none}
+#pct{position:absolute;left:10px;top:4px;font:11px/1.2 system-ui,sans-serif;color:#1f5078;white-space:nowrap}
+.alca{position:absolute;width:12px;height:12px;margin:-7px;box-sizing:border-box;background:#fff;border:2px solid #1f5078;border-radius:50%;touch-action:none}
+.alca::after{content:"";position:absolute;inset:-7px}
 .ok{color:#1d8a4b}.err{color:#c0392b}
 </style>
 <main>
@@ -327,9 +335,9 @@ input[type=password],input[type=number]{padding:8px;border:1px solid var(--bd);b
     <div class="row" style="margin-top:10px">
       <label>Página <input id="pg" type="number" min="1" value="1" style="width:70px"></label>
       <label><input id="vis" type="checkbox" checked> Carimbo visível</label>
-      <span class="mut">Clique na página para posicionar o carimbo perto do seu nome (vale para todos os PDFs). Ao final de cada PDF é acrescentada a página de assinatura com o QR code do ITI.</span>
+      <span class="mut">Arraste o carimbo (ou clique na página) para posicioná-lo perto do seu nome e arraste um dos cantos para mudar o tamanho (vale para todos os PDFs). Ao final de cada PDF é acrescentada a página de assinatura com o QR code do ITI.</span>
     </div>
-    <div id="wrap"><img id="img"><div id="selo"></div></div>
+    <div id="wrap"><img id="img"><div id="selo"><span id="pct"></span></div></div>
   </div>
   <div class="row" style="margin-top:12px"><button id="go" disabled>ASSINAR</button><button class="sec" id="pasta">Abrir pasta dos assinados</button><span id="st"></span></div>
   <div id="res" style="margin-top:10px"></div>
@@ -337,8 +345,8 @@ input[type=password],input[type=number]{padding:8px;border:1px solid var(--bd);b
 </main>
 <script>
 const $=id=>document.getElementById(id);const T='{{token}}';
-const api=(u,o={})=>fetch(u,{...o,headers:{'X-Token':T}});let arquivos=[],pos={x:.55,y:.88};
-try{pos=JSON.parse(localStorage.pos)||pos}catch(e){}
+const api=(u,o={})=>fetch(u,{...o,headers:{'X-Token':T}});let arquivos=[],pos={x:.55,y:.88,e:1},pagW=595,pagH=842;
+try{pos={...pos,...JSON.parse(localStorage.pos)}}catch(e){}
 async function cert(){
   const r=await (await api('/api/certificado')).json(),c=$('certcard');const E=t=>String(t).replace(/[&<>]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[m]));
   if(r.ok){c.innerHTML=`<b>${E(r.nome)}</b> · ${E(r.documento)}<br><span class="mut">${E(r.emissor)} · validade ${E(r.validade)}</span>
@@ -358,15 +366,37 @@ $('files').onchange=e=>set([...e.target.files]);
 function set(l){arquivos=l;$('lista').textContent=l.map(f=>f.name).join(', ');$('go').disabled=!l.length;$('prev').hidden=!l.length;$('res').innerHTML='';if(l.length)preview()}
 async function preview(){const f=new FormData();f.append('pdf',arquivos[0]);f.append('pagina',$('pg').value-1);
   const r=await api('/api/preview',{method:'POST',body:f});$('pg').max=r.headers.get('X-Paginas');
+  pagW=+r.headers.get('X-Largura')||595;pagH=+r.headers.get('X-Altura')||842;
   $('img').onload=selo;$('img').src=URL.createObjectURL(await r.blob())}
 $('pg').onchange=preview;
-function selo(){const i=$('img'),s=$('selo');s.style.left=pos.x*i.width+'px';s.style.top=pos.y*i.height+'px';
-  s.style.width=Math.min(300/595*i.width,i.width)+'px';s.style.height=84/842*i.height+'px';s.style.display=$('vis').checked?'block':'none'}
+// Mesmas regras dos apps Android e Windows (StampLayout): tamanho proporcional, sempre dentro da página.
+const LARG=300,ALT=84,EMIN=.5,EMAX=1.8,lim=(v,a,b)=>Math.min(Math.max(v,a),Math.max(a,b));
+function encaixar(x,y,e){ // x,y em fração da página -> retângulo em pontos
+  e=Math.min(lim(e,EMIN,EMAX),pagW/LARG,pagH/ALT);const w=LARG*e,h=ALT*e;
+  return {l:lim(x*pagW,0,pagW-w),t:lim(y*pagH,0,pagH-h),w,h,e}}
+function redimensionar(c,esq,topo,px,py){ // c: retângulo no início do gesto; o lado oposto fica parado
+  const ax=esq?c.l+c.w:c.l,ay=topo?c.t+c.h:c.t,dx=esq?ax-px:px-ax,dy=topo?ay-py:py-ay;
+  const e=Math.min(lim((dx*LARG+dy*ALT)/(LARG*LARG+ALT*ALT),EMIN,EMAX),(esq?ax:pagW-ax)/LARG,pagH/ALT);
+  const w=LARG*e,h=ALT*e;return {l:Math.max(esq?ax-w:ax,0),t:lim(topo?ay-h:ay,0,pagH-h),w,h,e}}
+function selo(){const i=$('img'),s=$('selo').style,c=encaixar(pos.x,pos.y,pos.e),kx=i.width/pagW,ky=i.height/pagH;
+  s.left=c.l*kx+'px';s.top=c.t*ky+'px';s.width=c.w*kx+'px';s.height=c.h*ky+'px';s.display=$('vis').checked?'block':'none';
+  $('pct').textContent='Carimbo '+Math.round(c.e*100)+'%'}
+function salvarPos(){try{localStorage.pos=JSON.stringify(pos)}catch(e){}}
 $('vis').onchange=selo;
-$('img').onclick=e=>{const r=$('img').getBoundingClientRect();pos={x:Math.min((e.clientX-r.left)/r.width,.99),y:Math.min((e.clientY-r.top)/r.height,.99)};
-  try{localStorage.pos=JSON.stringify(pos)}catch(e){}selo()};
+window.addEventListener('resize',selo);
+$('img').onclick=e=>{const r=$('img').getBoundingClientRect(),c=encaixar((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height,pos.e);
+  pos={x:c.l/pagW,y:c.t/pagH,e:pos.e};salvarPos();selo()};
+function arrastar(el,mover){el.addEventListener('pointerdown',ev=>{
+  if(ev.button)return;ev.preventDefault();ev.stopPropagation();el.setPointerCapture(ev.pointerId);
+  const r=$('img').getBoundingClientRect(),c=encaixar(pos.x,pos.y,pos.e),e0=pos.e;
+  el.onpointermove=m=>{mover(c,(m.clientX-ev.clientX)*pagW/r.width,(m.clientY-ev.clientY)*pagH/r.height,e0);selo()};
+  el.onpointerup=el.onpointercancel=()=>{el.onpointermove=el.onpointerup=el.onpointercancel=null;salvarPos()}})}
+arrastar($('selo'),(c,dx,dy,e0)=>{const n=encaixar((c.l+dx)/pagW,(c.t+dy)/pagH,e0);pos={x:n.l/pagW,y:n.t/pagH,e:e0}});
+for(const esq of [1,0])for(const topo of [1,0]){const a=document.createElement('div');a.className='alca';
+  a.style[esq?'left':'right']=0;a.style[topo?'top':'bottom']=0;a.style.cursor=esq===topo?'nwse-resize':'nesw-resize';$('selo').append(a);
+  arrastar(a,(c,dx,dy)=>{const n=redimensionar(c,esq,topo,(esq?c.l:c.l+c.w)+dx,(topo?c.t:c.t+c.h)+dy);pos={x:n.l/pagW,y:n.t/pagH,e:n.e}})}
 $('go').onclick=async()=>{$('go').disabled=true;$('st').textContent='Assinando…';
-  const f=new FormData();arquivos.forEach(a=>f.append('pdf',a));f.append('x',pos.x);f.append('y',pos.y);f.append('pagina',$('pg').value-1);f.append('visivel',$('vis').checked?1:0);f.append('usar_imagem',$('usarImg').checked?1:0);
+  const f=new FormData();arquivos.forEach(a=>f.append('pdf',a));f.append('x',pos.x);f.append('y',pos.y);f.append('escala',pos.e);f.append('pagina',$('pg').value-1);f.append('visivel',$('vis').checked?1:0);f.append('usar_imagem',$('usarImg').checked?1:0);
   const r=await (await api('/api/assinar',{method:'POST',body:f})).json();$('st').textContent='';$('go').disabled=false;
   if(r.erro){$('res').innerHTML=`<span class=err>${E(r.erro)}</span>`;return}
   const assinados=r.resultados.filter(x=>x.ok).map(x=>x.arquivo);
@@ -434,7 +464,7 @@ function atualizarUISelo(){
   }else if(seloEstado.personalizada){
     $('seloBadge').textContent='Imagem personalizada ativa';
   }else if(seloEstado.padrao){
-    $('seloBadge').textContent='Distintivo padrão (ABM)';
+    $('seloBadge').textContent='Imagem padrão';
   }else{
     $('seloBadge').textContent='Nenhuma imagem selecionada';
   }

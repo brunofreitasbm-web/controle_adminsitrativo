@@ -56,8 +56,8 @@ import javax.swing.filechooser.FileNameExtensionFilter
 
 private val prefs: Preferences = Preferences.userRoot().node("br/app/assinador/desktop")
 
-/** Painel com a página renderizada e o carimbo arrastável. Posição em fração (0..1) do canto superior esquerdo. */
-private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel() {
+/** Painel com a página renderizada e o carimbo: arrastar move, arrastar um canto redimensiona. Posição em fração (0..1) do canto superior esquerdo. */
+private class PreviewPanel(private val onChanged: (Float, Float, Float) -> Unit) : JPanel() {
     var image: BufferedImage? = null
     var pageWidthPt = 595f
     var pageHeightPt = 842f
@@ -65,8 +65,14 @@ private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel
     var stampY = 0.88f
     var stampVisible = true
     var message = "Adicione um PDF para ver a prévia"
+    var stampScale = 1f
     private var dragDx = 0
     private var dragDy = 0
+
+    /** Canto sendo arrastado (null = movendo o carimbo) e o carimbo no início do gesto. */
+    private class Corner(val left: Boolean, val top: Boolean)
+    private var corner: Corner? = null
+    private var start: StampBox? = null
 
     init {
         background = Color(0xE6E6E6)
@@ -74,22 +80,52 @@ private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel
         val m = object : MouseAdapter() {
             override fun mousePressed(e: MouseEvent) {
                 val r = stampRect() ?: return
-                if (r.contains(e.point)) { dragDx = e.x - r.x; dragDy = e.y - r.y } else { dragDx = r.width / 2; dragDy = r.height / 2; mouseDragged(e) }
+                corner = cornerAt(e.point)
+                start = stampBox()
+                val c = corner
+                when {
+                    c != null -> { dragDx = e.x - (if (c.left) r.x else r.x + r.width); dragDy = e.y - (if (c.top) r.y else r.y + r.height) }
+                    r.contains(e.point) -> { dragDx = e.x - r.x; dragDy = e.y - r.y }
+                    else -> { dragDx = r.width / 2; dragDy = r.height / 2; mouseDragged(e) }
+                }
             }
             override fun mouseDragged(e: MouseEvent) {
                 val b = pageBounds() ?: return
-                val r = stampRect() ?: return
-                val nx = ((e.x - dragDx - b.x).toFloat() / b.width).coerceIn(0f, 1f - r.width.toFloat() / b.width)
-                val ny = ((e.y - dragDy - b.y).toFloat() / b.height).coerceIn(0f, 1f - r.height.toFloat() / b.height)
-                stampX = nx; stampY = ny
-                onMoved(nx, ny)
+                if (!stampVisible) return
+                val x = (e.x - dragDx - b.x) * pageWidthPt / b.width
+                val y = (e.y - dragDy - b.y) * pageHeightPt / b.height
+                val c = corner
+                val s = start
+                if (c != null && s != null) {
+                    val r = StampLayout.resize(s, c.left, c.top, x, y, pageWidthPt, pageHeightPt)
+                    stampX = r.left / pageWidthPt; stampY = r.top / pageHeightPt; stampScale = r.scale
+                } else {
+                    val r = StampLayout.place(x / pageWidthPt, y / pageHeightPt, stampScale, pageWidthPt, pageHeightPt)
+                    stampX = r.left / pageWidthPt; stampY = r.top / pageHeightPt
+                }
+                onChanged(stampX, stampY, stampScale)
                 repaint()
             }
             override fun mouseMoved(e: MouseEvent) {
-                cursor = if (stampRect()?.contains(e.point) == true) Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR) else Cursor.getDefaultCursor()
+                val c = cornerAt(e.point)
+                cursor = Cursor.getPredefinedCursor(when {
+                    c != null -> if (c.left == c.top) Cursor.NW_RESIZE_CURSOR else Cursor.NE_RESIZE_CURSOR
+                    stampRect()?.contains(e.point) == true -> Cursor.MOVE_CURSOR
+                    else -> Cursor.DEFAULT_CURSOR
+                })
             }
         }
         addMouseListener(m); addMouseMotionListener(m)
+    }
+
+    private fun cornerAt(p: java.awt.Point): Corner? {
+        val r = stampRect() ?: return null
+        for (left in listOf(true, false)) for (top in listOf(true, false)) {
+            val cx = if (left) r.x else r.x + r.width
+            val cy = if (top) r.y else r.y + r.height
+            if (maxOf(Math.abs(p.x - cx), Math.abs(p.y - cy)) <= 8) return Corner(left, top)
+        }
+        return null
     }
 
     private fun pageBounds(): java.awt.Rectangle? {
@@ -99,14 +135,14 @@ private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel
         return java.awt.Rectangle((width - w) / 2, (height - h) / 2, w, h)
     }
 
+    private fun stampBox() = StampLayout.place(stampX, stampY, stampScale, pageWidthPt, pageHeightPt)
+
     private fun stampRect(): java.awt.Rectangle? {
         if (!stampVisible) return null
         val b = pageBounds() ?: return null
-        val w = (minOf(StampSpec.WIDTH_PT, pageWidthPt) / pageWidthPt * b.width).toInt()
-        val h = (minOf(StampSpec.HEIGHT_PT, pageHeightPt) / pageHeightPt * b.height).toInt()
-        val x = b.x + (stampX.coerceIn(0f, 1f) * b.width).toInt().coerceAtMost(b.width - w)
-        val y = b.y + (stampY.coerceIn(0f, 1f) * b.height).toInt().coerceAtMost(b.height - h)
-        return java.awt.Rectangle(x, y, w, h)
+        val s = stampBox()
+        val kx = b.width / pageWidthPt; val ky = b.height / pageHeightPt
+        return java.awt.Rectangle(b.x + (s.left * kx).toInt(), b.y + (s.top * ky).toInt(), (s.width * kx).toInt(), (s.height * ky).toInt())
     }
 
     override fun paintComponent(g: Graphics) {
@@ -128,7 +164,11 @@ private class PreviewPanel(private val onMoved: (Float, Float) -> Unit) : JPanel
             g2.color = Color(0x1F, 0x4F, 0x78, 50); g2.fillRect(r.x, r.y, r.width, r.height)
             g2.color = Color(0x1F, 0x4F, 0x78); g2.drawRect(r.x, r.y, r.width, r.height)
             g2.font = g2.font.deriveFont(Font.PLAIN, 10f)
-            g2.drawString("Carimbo (arraste)", r.x + 4, r.y + 13)
+            g2.drawString("Carimbo ${Math.round(stampBox().scale * 100)}%", r.x + 8, r.y + 14)
+            for (cx in listOf(r.x, r.x + r.width)) for (cy in listOf(r.y, r.y + r.height)) {
+                g2.color = Color.WHITE; g2.fillRect(cx - 4, cy - 4, 8, 8)
+                g2.color = Color(0x1F, 0x4F, 0x78); g2.drawRect(cx - 4, cy - 4, 8, 8)
+            }
         }
     }
 }
@@ -146,7 +186,9 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
                 super.getListCellRendererComponent(l, (v as? File)?.name ?: v, i, sel, foc).also { toolTipText = (v as? File)?.absolutePath }
         }
     }
-    private val preview = PreviewPanel { x, y -> prefs.putFloat("x", x); prefs.putFloat("y", y) }
+    private val preview = PreviewPanel { x, y, s -> prefs.putFloat("x", x); prefs.putFloat("y", y); prefs.putFloat("scale", s) }.apply {
+        toolTipText = "Arraste o carimbo para mover; arraste um dos cantos para mudar o tamanho"
+    }
     private val visibleBox = JCheckBox("Carimbo visível", prefs.getBoolean("visible", true))
     private val lastRadio = JRadioButton("Última página", prefs.getBoolean("last", true))
     private val firstRadio = JRadioButton("Primeira página")
@@ -173,7 +215,7 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
         layout = BorderLayout(8, 8)
         (contentPane as JPanel).border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
 
-        preview.stampX = prefs.getFloat("x", 0.06f); preview.stampY = prefs.getFloat("y", 0.88f)
+        preview.stampX = prefs.getFloat("x", 0.06f); preview.stampY = prefs.getFloat("y", 0.88f); preview.stampScale = prefs.getFloat("scale", 1f)
         preview.stampVisible = visibleBox.isSelected
 
         // --- certificado
@@ -371,7 +413,7 @@ private class App : JFrame("Assinar PDF (certificado A1)") {
         if (files.isEmpty()) { JOptionPane.showMessageDialog(this, "Adicione ao menos um PDF.", "Assinar", JOptionPane.WARNING_MESSAGE); return }
 
         val pageIdx = when { lastRadio.isSelected -> -1; firstRadio.isSelected -> 0; else -> (pageSpin.value as Int) - 1 }
-        val stamp = StampSpec(pageIdx, preview.stampX, preview.stampY, visibleBox.isSelected)
+        val stamp = StampSpec(pageIdx, preview.stampX, preview.stampY, visibleBox.isSelected, preview.stampScale)
         signBtn.isEnabled = false
         log("Política: ${(policyBox.selectedItem as PolicyVersion).label}")
         object : SwingWorker<List<FileResult>, Int>() {
