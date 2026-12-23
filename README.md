@@ -5,7 +5,7 @@ App pessoal para assinar PDFs com certificado A1 (.pfx/.p12) direto no celular.
 ## Uso
 1. **Primeira vez:** abra o app → *Escolher certificado A1* → senha. (Uma vez só; a senha não é guardada.)
 2. Em qualquer app (WhatsApp, e-mail, Arquivos): **Compartilhar → Assinar PDF** (um ou vários PDFs).
-3. Arraste o **carimbo** para perto do seu nome (a posição fica salva) → **ASSINAR**. O app também acrescenta ao final
+3. Arraste o **carimbo** para perto do seu nome e, se quiser, arraste um dos cantos para mudar o tamanho (fica salvo) → **ASSINAR**. O app também acrescenta ao final
    do PDF uma **página de assinatura digital** (veja abaixo).
 4. Saída: `Download/Assinados/<nome>_assinado.pdf` + botões **Compartilhar** e **Validar no ITI**.
 
@@ -14,10 +14,10 @@ Extras: aviso de vencimento do certificado, assinatura em lote, *Verificar assin
 ## Carimbo e página de assinatura (Android, Windows e Python local)
 Cada assinatura tem dois elementos visíveis, ambos dentro da revisão assinada:
 
-**Carimbo perto do nome** (é o campo de assinatura: no Adobe, clicar nele abre o painel de assinaturas): distintivo da ABM em
-preto e branco à esquerda, "Assinado digitalmente por", nome, CPF/CNPJ, data, "Detalhes na página de assinatura (p. N)" e o
-QR code do ITI à direita. O distintivo é a imagem original só convertida para tons de cinza (`local/selo/abm_pb.png`; nos apps
-Kotlin, os mesmos pixels em `resources/selo/abm_pb.gray.z`).
+**Carimbo perto do nome** (é o campo de assinatura: no Adobe, clicar nele abre o painel de assinaturas): imagem com
+capacete e machados em vermelho claro à esquerda, "Assinado digitalmente por", nome, CPF/CNPJ, data, "Detalhes na página de assinatura (p. N)" e o
+QR code do ITI à direita. A imagem fica em `local/selo/carimbo.png` (nos apps Kotlin, os mesmos pixels em
+`resources/selo/carimbo.rgb.z`, RGB 480x480 com deflate). O tamanho vai de 50% a 180%, sempre proporcional.
 
 **Página de assinatura** acrescentada ao final (A4):
 - nome do arquivo, número de páginas e SHA-256 do documento recebido para assinatura;
@@ -61,7 +61,7 @@ Versão para PC em `desktop/` (Kotlin + Swing, mesmo motor de assinatura PAdES A
 O Windows SmartScreen pode avisar "editor desconhecido", porque o .exe não tem assinatura de código. Clique em *Mais informações → Executar assim mesmo*.
 
 **Uso:** *Escolher certificado A1* (.pfx, senha só em memória; o caminho do arquivo fica lembrado, a senha é pedida a cada abertura) →
-arraste os PDFs para a janela → arraste o carimbo na prévia → **ASSINAR** (a página de assinatura é acrescentada ao final). Saída: pasta `Assinados` ao lado de cada PDF
+arraste os PDFs para a janela → arraste o carimbo na prévia (um dos cantos muda o tamanho) → **ASSINAR** (a página de assinatura é acrescentada ao final). Saída: pasta `Assinados` ao lado de cada PDF
 (`<nome>_assinado.pdf`, nunca sobrescreve). Também verifica a integridade das assinaturas de um PDF.
 
 **Política de assinatura:** a janela tem a caixa *Política* (AD-RB v1.3, v1.2 ou v1.1, com os hashes da LPA oficial do ITI).

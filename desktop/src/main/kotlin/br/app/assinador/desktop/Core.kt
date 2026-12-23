@@ -17,7 +17,7 @@ import org.apache.pdfbox.pdmodel.PDPageContentStream
 import org.apache.pdfbox.pdmodel.PDResources
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.font.PDType1Font
-import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceGray
+import org.apache.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
 import org.apache.pdfbox.util.Matrix
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
@@ -144,12 +144,7 @@ object CertificateStore {
  * Posição do carimbo: fração (0..1) do canto superior esquerdo em relação à página.
  * [pageIndex] negativo = última página do documento original (resolvido por documento).
  */
-data class StampSpec(val pageIndex: Int, val x: Float, val y: Float, val visible: Boolean = true) {
-    companion object {
-        const val WIDTH_PT = 300f
-        const val HEIGHT_PT = 84f
-    }
-}
+data class StampSpec(val pageIndex: Int, val x: Float, val y: Float, val visible: Boolean = true, val scale: Float = 1f)
 
 /** Validador oficial do ITI: quem recebe envia o PDF lá para conferir a assinatura ICP-Brasil. */
 const val ITI_VALIDATOR_URL = "https://validar.iti.gov.br"
@@ -388,11 +383,12 @@ object PadesSigner {
     /** PDF de uma página com o campo de assinatura cujo aspecto é o carimbo; é mesclado pelo PDFBox. */
     private fun stampTemplate(srcPage: PDPage, stamp: StampSpec, lines: List<String>): ByteArray {
         val media = srcPage.mediaBox
-        val w = minOf(StampSpec.WIDTH_PT, media.width)
-        val h = minOf(StampSpec.HEIGHT_PT, media.height)
-        val left = media.lowerLeftX + (stamp.x * media.width).coerceIn(0f, media.width - w)
-        val top = media.upperRightY - (stamp.y * media.height).coerceIn(0f, media.height - h)
-        val rect = PDRectangle(left, top - h, w, h)
+        val box = StampLayout.place(stamp.x, stamp.y, stamp.scale, media.width, media.height)
+        val rect = PDRectangle(media.lowerLeftX + box.left, media.upperRightY - box.top - box.height, box.width, box.height)
+        // O desenho é sempre feito no tamanho normal: o leitor de PDF ajusta a BBox ao retângulo do campo,
+        // então imagem, texto e QR code crescem ou encolhem juntos.
+        val w = StampLayout.WIDTH_PT
+        val h = StampLayout.HEIGHT_PT
 
         PDDocument().use { tpl ->
             val page = PDPage(media)
@@ -422,22 +418,14 @@ object PadesSigner {
                 cs.addRect(0.5f, 0.5f, w - 1f, h - 1f)
                 cs.stroke()
 
-                // Distintivo da ABM em preto e branco à esquerda (imagem original, só convertida para cinza).
-                val badgeH = h - 10f
-                val badgeW = badgeH * BADGE_W / BADGE_H
-                var textLeft = 6f
-                if (w > 200f) {
-                    cs.drawImage(badge(tpl), 5f, (h - badgeH) / 2f, badgeW, badgeH)
-                    textLeft = 5f + badgeW + 8f
-                }
+                // Imagem do carimbo (capacete e machados, em vermelho claro) à esquerda.
+                cs.drawImage(badge(tpl), 5f, (h - BADGE_PT) / 2f, BADGE_PT, BADGE_PT)
+                val textLeft = 5f + BADGE_PT + 8f
                 // QR code do validador do ITI à direita.
-                val qrSize = minOf(h - 22f, 62f)
-                var textRight = w - 5f
-                if (w - textLeft > 150f + qrSize) {
-                    cs.setNonStrokingColor(0f, 0f, 0f)
-                    drawQr(cs, ITI_VALIDATOR_URL, w - 6f - qrSize, (h - qrSize) / 2f, qrSize)
-                    textRight = w - 6f - qrSize - 6f
-                }
+                val qrSize = 62f
+                cs.setNonStrokingColor(0f, 0f, 0f)
+                drawQr(cs, ITI_VALIDATOR_URL, w - 6f - qrSize, (h - qrSize) / 2f, qrSize)
+                val textRight = w - 6f - qrSize - 6f
 
                 cs.setNonStrokingColor(0f, 0f, 0f)
                 val maxText = textRight - textLeft
@@ -459,15 +447,15 @@ object PadesSigner {
         }
     }
 
-    /** Distintivo da ABM em tons de cinza: pixels de 8 bits (240x290) comprimidos com deflate, em resources/selo. */
-    private const val BADGE_W = 240f
-    private const val BADGE_H = 290f
+    /** Imagem do carimbo: pixels RGB (480x480) comprimidos com deflate, em resources/selo. */
+    private const val BADGE_PX = 480
+    private const val BADGE_PT = 61f
     private val badgeData: ByteArray by lazy {
-        (PadesSigner::class.java.getResourceAsStream("/selo/abm_pb.gray.z") ?: error("Distintivo não encontrado")).use { it.readBytes() }
+        (PadesSigner::class.java.getResourceAsStream("/selo/carimbo.rgb.z") ?: error("Imagem do carimbo não encontrada")).use { it.readBytes() }
     }
 
     private fun badge(doc: PDDocument): PDImageXObject =
-        PDImageXObject(doc, ByteArrayInputStream(badgeData), COSName.FLATE_DECODE, BADGE_W.toInt(), BADGE_H.toInt(), 8, PDDeviceGray.INSTANCE)
+        PDImageXObject(doc, ByteArrayInputStream(badgeData), COSName.FLATE_DECODE, BADGE_PX, BADGE_PX, 8, PDDeviceRGB.INSTANCE)
 
     /** Desenha o QR code como retângulos vetoriais (nítido em qualquer zoom ou impressão). */
     private fun drawQr(cs: PDPageContentStream, text: String, x: Float, y: Float, size: Float) {

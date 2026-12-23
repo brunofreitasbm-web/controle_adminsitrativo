@@ -31,8 +31,9 @@ POLITICA_OID = "2.16.76.1.7.1.11.1.3"
 POLITICA_URI = "http://politicas.icpbrasil.gov.br/PA_PAdES_AD_RB_v1_3.der"
 POLITICA_SHA256 = bytes.fromhex("23da544aef71f7a75dc85fa6e17a83875741e4baef41ec178258a5c86ace54dd")
 
-LARGURA, ALTURA = 300, 84  # pontos (carimbo)
-DISTINTIVO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "selo", "abm_pb.png")  # ABM em tons de cinza
+LARGURA, ALTURA = 300, 84  # pontos (carimbo em escala 1)
+ESCALA_MIN, ESCALA_MAX = 0.5, 1.8
+DISTINTIVO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "selo", "carimbo.png")  # capacete e machados, vermelho claro
 VALIDADOR_ITI = "https://validar.iti.gov.br"
 
 
@@ -87,8 +88,8 @@ def _politica() -> CAdESSignedAttrSpec:
 
 def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: float, visivel: bool = True,
             nome_arquivo: str = "documento.pdf", usar_imagem: bool = True,
-            imagem_selo: str | bytes | None = None) -> bytes:
-    """x, y: fração (0..1) do canto superior esquerdo do carimbo em relação à página [pagina] (do PDF original)."""
+            imagem_selo: str | bytes | None = None, escala: float = 1.0) -> bytes:
+    """escala: tamanho proporcional do carimbo (1 = normal). x, y: fração (0..1) do canto superior esquerdo do carimbo em relação à página [pagina] (do PDF original)."""
     t = titular(signer)
     agora = datetime.now().astimezone()
     n_paginas = _num_paginas(pdf)
@@ -107,7 +108,8 @@ def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: 
     if visivel:
         x0, y0, x1, y1 = _mediabox(pdf, pagina)
         pw, ph = x1 - x0, y1 - y0
-        w_, h_ = min(LARGURA, pw), min(ALTURA, ph)
+        escala = min(max(escala, ESCALA_MIN), ESCALA_MAX, pw / LARGURA, ph / ALTURA)
+        w_, h_ = LARGURA * escala, ALTURA * escala
         esq = x0 + min(max(x * pw, 0), pw - w_)
         topo = y1 - min(max(y * ph, 0), ph - h_)
         data = agora.strftime("%d/%m/%Y %H:%M:%S %z")
@@ -116,7 +118,7 @@ def assinar(signer: signers.SimpleSigner, pdf: bytes, pagina: int, x: float, y: 
         img_efetiva = (imagem_selo if imagem_selo is not None else DISTINTIVO) if usar_imagem else None
         fd, aparencia = tempfile.mkstemp(suffix=".pdf")  # o pyHanko lê o arquivo só na hora de assinar
         with os.fdopen(fd, "wb") as f:
-            f.write(_carimbo([l for l in linhas if l], w_, h_, imagem_selo=img_efetiva))
+            f.write(_escalar(_carimbo([l for l in linhas if l], LARGURA, ALTURA, imagem_selo=img_efetiva), w_, h_))
         estilo = StaticStampStyle.from_pdf_file(aparencia, border_width=0)
         ps = signers.PdfSigner(
             meta, signer=signer, stamp_style=estilo,
@@ -249,6 +251,14 @@ def _carimbo(linhas, w, h, imagem_selo: str | bytes | None = DISTINTIVO) -> byte
     dados = d.tobytes()
     d.close()
     return dados
+
+
+def _escalar(pdf: bytes, w: float, h: float) -> bytes:
+    """Redesenha o carimbo no tamanho pedido: imagem, texto e QR code crescem ou encolhem juntos."""
+    with fitz.open(stream=pdf, filetype="pdf") as src, fitz.open() as d:
+        p = d.new_page(width=w, height=h)
+        p.show_pdf_page(p.rect, src, 0)
+        return d.tobytes()
 
 
 def _pagina_assinatura(t: Titular, nome: str, paginas: int, sha256: str, agora: datetime, pagina_carimbo) -> bytes:

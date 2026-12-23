@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -25,16 +26,18 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.app.assinador.MainViewModel
 import br.app.assinador.sign.FileResult
-import br.app.assinador.sign.StampSpec
+import br.app.assinador.sign.StampLayout
 import br.app.assinador.verify.SigStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import br.app.assinador.sign.ITI_VALIDATOR_URL
 
 private val Blue = Color(0xFF1F4E79)
@@ -118,7 +121,7 @@ private fun SignScreen(vm: MainViewModel) {
             FilterChip(vm.lastPage, { vm.chooseLastPage(true) }, { Text("Última página") })
             FilterChip(!vm.lastPage, { vm.chooseLastPage(false) }, { Text("Primeira página") })
         }
-        Text("Arraste o carimbo para perto do seu nome (a posição fica salva).", color = Color.Gray, fontSize = 13.sp)
+        Text("Arraste o carimbo para perto do seu nome e arraste um dos cantos para mudar o tamanho (fica salvo).", color = Color.Gray, fontSize = 13.sp)
         StampPreview(vm)
         Text(
             "Também será acrescentada ao final do PDF uma página de assinatura com seus dados, " +
@@ -174,28 +177,61 @@ private fun StampPreview(vm: MainViewModel) {
         Image(p.bitmap.asImageBitmap(), null, Modifier.fillMaxSize())
         if (size.width > 0) {
             val density = LocalDensity.current
-            val wFrac = (StampSpec.WIDTH_PT / p.widthPt).coerceAtMost(1f)
-            val hFrac = (StampSpec.HEIGHT_PT / p.heightPt).coerceAtMost(1f)
-            val wDp = with(density) { (wFrac * size.width).toDp() }
-            val hDp = with(density) { (hFrac * size.height).toDp() }
+            val pxPerPt = size.width / p.widthPt
+            val box = StampLayout.place(vm.stampX, vm.stampY, vm.stampScale, p.widthPt, p.heightPt)
+            val current by rememberUpdatedState(box)
             Box(
                 Modifier
-                    .offset { androidx.compose.ui.unit.IntOffset((vm.stampX * size.width).toInt(), (vm.stampY * size.height).toInt()) }
-                    .size(wDp, hDp)
+                    .offset { IntOffset((box.left * pxPerPt).roundToInt(), (box.top * pxPerPt).roundToInt()) }
+                    .size(with(density) { (box.width * pxPerPt).toDp() }, with(density) { (box.height * pxPerPt).toDp() })
                     .clip(RoundedCornerShape(2.dp))
                     .background(Blue.copy(alpha = 0.25f))
                     .border(1.5.dp, Blue)
-                    .pointerInput(size, wFrac, hFrac) {
-                        detectDragGestures(onDragEnd = { vm.commitStamp() }) { change, drag: Offset ->
+                    .pointerInput(p, size) {
+                        detectDragGestures(onDragEnd = { vm.commitStamp() }, onDragCancel = { vm.commitStamp() }) { change, drag: Offset ->
                             change.consume()
-                            vm.moveStamp(
-                                (vm.stampX + drag.x / size.width).coerceIn(0f, 1f - wFrac),
-                                (vm.stampY + drag.y / size.height).coerceIn(0f, 1f - hFrac),
+                            val b = current
+                            val moved = StampLayout.place(
+                                (b.left + drag.x / pxPerPt) / p.widthPt, (b.top + drag.y / pxPerPt) / p.heightPt,
+                                vm.stampScale, p.widthPt, p.heightPt,
                             )
+                            vm.moveStamp(moved.left / p.widthPt, moved.top / p.heightPt)
                         }
                     },
                 contentAlignment = Alignment.Center,
-            ) { Text("Carimbo de assinatura", color = Blue, fontSize = 11.sp) }
+            ) { Text("Carimbo ${(box.scale * 100).roundToInt()}%", color = Blue, fontSize = 11.sp, maxLines = 1) }
+
+            // Alças nos quatro cantos: área de toque maior que o ponto desenhado.
+            val touch = 32.dp
+            val touchPx = with(density) { touch.toPx() }
+            for (left in listOf(true, false)) for (top in listOf(true, false)) key(left, top) {
+                Box(
+                    Modifier
+                        .offset {
+                            val cx = (if (left) box.left else box.left + box.width) * pxPerPt
+                            val cy = (if (top) box.top else box.top + box.height) * pxPerPt
+                            IntOffset((cx - touchPx / 2).roundToInt(), (cy - touchPx / 2).roundToInt())
+                        }
+                        .size(touch)
+                        .pointerInput(p, size) {
+                            var start = current
+                            var total = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { start = current; total = Offset.Zero },
+                                onDragEnd = { vm.commitStamp() },
+                                onDragCancel = { vm.commitStamp() },
+                            ) { change, drag ->
+                                change.consume()
+                                total += drag
+                                val cx = (if (left) start.left else start.left + start.width) + total.x / pxPerPt
+                                val cy = (if (top) start.top else start.top + start.height) + total.y / pxPerPt
+                                val r = StampLayout.resize(start, left, top, cx, cy, p.widthPt, p.heightPt)
+                                vm.moveStamp(r.left / p.widthPt, r.top / p.heightPt, r.scale)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { Box(Modifier.size(12.dp).clip(CircleShape).background(Color.White).border(2.dp, Blue, CircleShape)) }
+            }
         }
     }
 }

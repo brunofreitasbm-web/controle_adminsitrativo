@@ -85,6 +85,22 @@ class SigningTest {
         PDDocument.load(b).use { assertEquals(3, it.numberOfPages) }
     }
 
+    @Test fun stampScaleChangesFieldSizeProportionally() {
+        val signer = testSigner()
+        for (scale in listOf(0.5f, 1f, 1.8f)) {
+            val out = tmp.newFile()
+            PadesSigner.sign(signer, blankPdf(1), out, StampSpec(0, 0.02f, 0.3f, scale = scale))
+            System.getenv("SIGNED_COPY")?.let { out.copyTo(File("$it-$scale.pdf"), true) }
+            assertEquals(SigStatus.VALID, SignatureVerifier.verify(out).single().status)
+            PDDocument.load(out).use { doc ->
+                val widget = doc.getPage(0).annotations.single()
+                assertEquals(300f * scale, widget.rectangle.width, 0.1f)
+                assertEquals(84f * scale, widget.rectangle.height, 0.1f)
+                assertEquals(300f, widget.normalAppearanceStream.bBox.width, 0.1f)
+            }
+        }
+    }
+
     @Test fun tamperingIsDetected() {
         val out = tmp.newFile()
         PadesSigner.sign(testSigner(), blankPdf(1), out, StampSpec(0, 0.1f, 0.8f))
